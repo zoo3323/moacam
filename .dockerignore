@@ -1,0 +1,12 @@
+node_modules
+web/node_modules
+web/dist
+mobile
+data
+.env
+deploy/.env
+artifacts
+test-results
+playwright-report
+.impeccable
+.git

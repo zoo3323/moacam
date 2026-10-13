@@ -1,0 +1,14 @@
+node_modules/
+web/node_modules/
+web/dist/
+.env
+deploy/.env
+data/
+artifacts/
+test-results/
+playwright-report/
+mobile/.dart_tool/
+mobile/build/
+mobile/android/local.properties
+.impeccable/config.local.json
+.impeccable/preview.local.json

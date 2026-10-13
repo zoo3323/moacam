@@ -1,0 +1,14 @@
+{
+  "name": "moacam", "private": true, "version": "0.1.0", "type": "module",
+  "engines": {"node": ">=24"},
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env server/index.mjs",
+    "start": "node --env-file-if-exists=.env server/index.mjs",
+    "preview": "node scripts/preview.mjs",
+    "build": "npm --prefix web run build",
+    "test": "node --test server/test/*.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {"express": "^5.1.0", "express-rate-limit": "^8.1.0", "helmet": "^8.1.0", "ws": "^8.18.3", "zod": "^4.1.0"},
+  "devDependencies": {"@playwright/test": "^1.56.0"}
+}

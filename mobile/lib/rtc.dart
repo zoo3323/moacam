@@ -1,0 +1,342 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+import 'api.dart';
+
+class RtcLink {
+  RtcLink(this.api);
+  final Api api;
+  static const platform = MethodChannel('dev.njkim.moacam/device');
+  WebSocket? socket;
+  MediaStream? stream;
+  final peers = <String, RTCPeerConnection>{};
+  final candidates = <String, List<RTCIceCandidate>>{};
+  Map<String, dynamic> config = {};
+  String? deviceCredential;
+  String? cameraId;
+  bool running = false;
+  bool cameraMode = false;
+  int generation = 0;
+  Timer? heartbeat;
+  Timer? retry;
+  int viewerCount = 0;
+  Future<void> incoming = Future.value();
+  Map<String, dynamic> power = {};
+  void Function()? onChange;
+  void Function(MediaStream?)? onStream;
+  void Function(String)? onState;
+
+  Future<void> startCamera(
+    String credential, {
+    bool microphone = false,
+    bool front = false,
+  }) async {
+    await stop();
+    final device = await api.call('/device/me', device: credential);
+    if (device['kind'] != 'android') {
+      throw Exception('PC용 연결 링크예요. 공기계용 연결 링크를 만들어 사용해 주세요.');
+    }
+    cameraMode = true;
+    deviceCredential = credential;
+    if (!await Permission.camera.request().isGranted) {
+      throw Exception('카메라 권한을 허용해 주세요.');
+    }
+    if (microphone && !await Permission.microphone.request().isGranted) {
+      throw Exception('마이크 권한을 허용해 주세요.');
+    }
+    await Permission.notification.request();
+    await platform.invokeMethod('startCaptureService', {
+      'microphone': microphone,
+    });
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        'video': {
+          'facingMode': front ? 'user' : 'environment',
+          'width': 1280,
+          'height': 720,
+          'frameRate': 15,
+        },
+        'audio': microphone,
+      });
+      running = true;
+      onStream?.call(stream);
+      await connect();
+      heartbeat = Timer.periodic(const Duration(seconds: 10), (_) => report());
+      platform.setMethodCallHandler((call) async {
+        if (call.method == 'captureStopped') {
+          await stop();
+          onState?.call('기기에서 촬영을 중지했어요.');
+        }
+      });
+    } catch (e) {
+      await stop();
+      rethrow;
+    }
+  }
+
+  Future<void> watch(String id) async {
+    await stop();
+    cameraMode = false;
+    cameraId = id;
+    running = true;
+    await connect();
+  }
+
+  Uri wsUri(String ticket) {
+    final uri = Uri.parse(api.base);
+    return uri.replace(
+      scheme: uri.scheme == 'https' ? 'wss' : 'ws',
+      path: '/signal',
+      queryParameters: {'ticket': ticket},
+    );
+  }
+
+  void send(Map<String, dynamic> value) {
+    if (socket?.readyState == WebSocket.open) socket!.add(jsonEncode(value));
+  }
+
+  Future<void> connect() async {
+    if (!running) return;
+    final current = generation;
+    onState?.call('연결 중');
+    try {
+      final ticket = await api.call(
+        cameraMode ? '/device/ticket' : '/rtc/ticket',
+        method: 'POST',
+        body: {},
+        device: cameraMode ? deviceCredential : null,
+      );
+      config = {
+        'iceServers': ticket['iceServers'],
+        'sdpSemantics': 'unified-plan',
+      };
+      final opened = await WebSocket.connect(wsUri(ticket['ticket']).toString())
+          .timeout(const Duration(seconds: 15));
+      if (current != generation || !running) {
+        await opened.close();
+        return;
+      }
+      socket = opened;
+      opened.listen(
+        (raw) {
+          incoming = incoming
+              .then((_) async {
+                if (current == generation && running) {
+                  await message(jsonDecode(raw));
+                }
+              })
+              .catchError((Object e) {
+                if (current == generation) onState?.call(errorText(e));
+              });
+        },
+        onDone: () => disconnected(current),
+        onError: (Object e) => disconnected(current),
+      );
+      if (cameraMode) {
+        await report();
+        onState?.call('촬영 중');
+      } else {
+        send({'type': 'watch', 'cameraId': cameraId});
+      }
+    } catch (e) {
+      onState?.call(errorText(e));
+      if (running && current == generation) {
+        retry = Timer(const Duration(seconds: 5), connect);
+      }
+    }
+  }
+
+  void disconnected(int current) {
+    if (current != generation) return;
+    socket = null;
+    for (final peer in peers.values) {
+      peer.close();
+    }
+    peers.clear();
+    candidates.clear();
+    viewerCount = 0;
+    if (!cameraMode) {
+      stream?.dispose();
+      stream = null;
+      onStream?.call(null);
+    }
+    onChange?.call();
+    if (running) {
+      onState?.call('다시 연결하고 있어요.');
+      retry?.cancel();
+      retry = Timer(const Duration(seconds: 3), connect);
+    }
+  }
+
+  Future<RTCPeerConnection> peerFor(String id) async {
+    final peer = await createPeerConnection(config);
+    peers[id] = peer;
+    candidates[id] = [];
+    peer.onIceCandidate = (candidate) {
+      if (candidate.candidate != null) {
+        send({
+          'type': 'signal',
+          'viewerId': id,
+          'candidate': candidate.toMap(),
+        });
+      }
+    };
+    peer.onConnectionState = (state) {
+      if (!running) return;
+      if (!cameraMode) {
+        if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+          unawaited(stop().then((_) => onState?.call('연결 실패 · 다시 연결해 주세요.')));
+          return;
+        }
+        onState?.call(
+          state == RTCPeerConnectionState.RTCPeerConnectionStateConnected
+              ? '실시간'
+              : state == RTCPeerConnectionState.RTCPeerConnectionStateFailed
+              ? '연결 실패 · 다시 연결해 주세요.'
+              : '연결 중',
+        );
+      }
+    };
+    return peer;
+  }
+
+  Future<void> message(Map<String, dynamic> msg) async {
+    final type = msg['type'];
+    if (type == 'watch' && cameraMode) {
+      final id = msg['viewerId'] as String;
+      final peer = await peerFor(id);
+      final permission = msg['permissions'];
+      for (final track in stream?.getTracks() ?? <MediaStreamTrack>[]) {
+        if ((track.kind == 'video' && permission['video'] == true) ||
+            (track.kind == 'audio' && permission['audio'] == true)) {
+          await peer.addTrack(track, stream!);
+        }
+      }
+      final offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      send({'type': 'signal', 'viewerId': id, 'description': offer.toMap()});
+      viewerCount = peers.length;
+      onChange?.call();
+    } else if (type == 'watching' && !cameraMode) {
+      final peer = await peerFor(msg['viewerId']);
+      peer.onTrack = (event) {
+        if (event.streams.isNotEmpty) {
+          stream = event.streams.first;
+          onStream?.call(stream);
+        }
+      };
+    } else if (type == 'signal') {
+      final id = msg['viewerId'] as String;
+      final peer = peers[id];
+      if (peer == null) return;
+      if (msg['description'] != null) {
+        final s = msg['description'];
+        await peer.setRemoteDescription(
+          RTCSessionDescription(s['sdp'], s['type']),
+        );
+        for (final candidate in candidates[id] ?? <RTCIceCandidate>[]) {
+          await peer.addCandidate(candidate);
+        }
+        candidates[id] = [];
+        if (!cameraMode) {
+          final answer = await peer.createAnswer();
+          await peer.setLocalDescription(answer);
+          send({
+            'type': 'signal',
+            'viewerId': id,
+            'description': answer.toMap(),
+          });
+        }
+      }
+      if (msg['candidate'] != null) {
+        final c = msg['candidate'];
+        final candidate = RTCIceCandidate(
+          c['candidate'],
+          c['sdpMid'],
+          c['sdpMLineIndex'],
+        );
+        if (await peer.getRemoteDescription() != null) {
+          await peer.addCandidate(candidate);
+        } else {
+          candidates[id]?.add(candidate);
+        }
+      }
+    } else if (type == 'unwatch') {
+      final id = msg['viewerId'];
+      await peers.remove(id)?.close();
+      candidates.remove(id);
+      viewerCount = peers.length;
+      onChange?.call();
+    } else if (type == 'stop-capture' || type == 'revoked') {
+      await stop();
+      onState?.call(msg['reason'] ?? '촬영을 중지했어요.');
+    } else if (type == 'ended') {
+      await stop();
+      onState?.call(msg['reason'] ?? '시청을 종료했어요.');
+    } else if (type == 'error') {
+      onState?.call(msg['message']);
+      if (!cameraMode) await stop();
+    }
+  }
+
+  Future<void> report() async {
+    try {
+      power = Map<String, dynamic>.from(
+        await platform.invokeMethod('powerState'),
+      );
+    } catch (_) {
+      power = {};
+    }
+    send({
+      'type': 'status',
+      'status': {
+        'capturing': running && stream?.getVideoTracks().isNotEmpty == true,
+        'microphone': stream?.getAudioTracks().isNotEmpty == true,
+        'battery': power['battery'],
+        'charging': power['charging'],
+        'display': power['display'] ?? 'unknown',
+        'wakeLock': power['wakeLock'] ?? false,
+        'source': 'android',
+      },
+    });
+    onChange?.call();
+  }
+
+  Future<void> stop() async {
+    running = false;
+    generation++;
+    retry?.cancel();
+    retry = null;
+    heartbeat?.cancel();
+    heartbeat = null;
+    for (final peer in peers.values) {
+      await peer.close();
+    }
+    peers.clear();
+    candidates.clear();
+    viewerCount = 0;
+    if (cameraMode) {
+      for (final track in stream?.getTracks() ?? <MediaStreamTrack>[]) {
+        await track.stop();
+      }
+      await stream?.dispose();
+      stream = null;
+      await report();
+      try {
+        await platform.invokeMethod('stopCaptureService');
+      } catch (_) {}
+    } else {
+      await stream?.dispose();
+      stream = null;
+    }
+    await socket?.close();
+    socket = null;
+    onStream?.call(null);
+    onChange?.call();
+  }
+}

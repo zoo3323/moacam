@@ -1,0 +1,389 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-13T05:36:59.976151+00:00",
+  "title": "Design System: 모아캠",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "짙은 숲 녹색",
+        "tonalRamp": [
+          "oklch(15% 0.0594 176.9)",
+          "oklch(27% 0.0594 176.9)",
+          "oklch(38% 0.0594 176.9)",
+          "oklch(49% 0.0594 176.9)",
+          "oklch(61% 0.0594 176.9)",
+          "oklch(72% 0.0594 176.9)",
+          "oklch(83% 0.0594 176.9)",
+          "oklch(95% 0.0594 176.9)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "깊은 숲 녹색",
+        "tonalRamp": [
+          "oklch(15% 0.0531 175.9)",
+          "oklch(27% 0.0531 175.9)",
+          "oklch(38% 0.0531 175.9)",
+          "oklch(49% 0.0531 175.9)",
+          "oklch(61% 0.0531 175.9)",
+          "oklch(72% 0.0531 175.9)",
+          "oklch(83% 0.0531 175.9)",
+          "oklch(95% 0.0531 175.9)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "녹색을 띤 먹색",
+        "tonalRamp": [
+          "oklch(15% 0.0288 170.5)",
+          "oklch(27% 0.0288 170.5)",
+          "oklch(38% 0.0288 170.5)",
+          "oklch(49% 0.0288 170.5)",
+          "oklch(61% 0.0288 170.5)",
+          "oklch(72% 0.0288 170.5)",
+          "oklch(83% 0.0288 170.5)",
+          "oklch(95% 0.0288 170.5)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "차분한 회녹색",
+        "tonalRamp": [
+          "oklch(15% 0.0277 162.3)",
+          "oklch(27% 0.0277 162.3)",
+          "oklch(38% 0.0277 162.3)",
+          "oklch(49% 0.0277 162.3)",
+          "oklch(61% 0.0277 162.3)",
+          "oklch(72% 0.0277 162.3)",
+          "oklch(83% 0.0277 162.3)",
+          "oklch(95% 0.0277 162.3)"
+        ]
+      },
+      "page": {
+        "role": "neutral",
+        "displayName": "따뜻한 회백색",
+        "tonalRamp": [
+          "oklch(15% 0.0054 117.9)",
+          "oklch(27% 0.0054 117.9)",
+          "oklch(38% 0.0054 117.9)",
+          "oklch(49% 0.0054 117.9)",
+          "oklch(61% 0.0054 117.9)",
+          "oklch(72% 0.0054 117.9)",
+          "oklch(83% 0.0054 117.9)",
+          "oklch(95% 0.0054 117.9)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "읽기용 흰색",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(27% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(49% 0.0000 0.0)",
+          "oklch(61% 0.0000 0.0)",
+          "oklch(72% 0.0000 0.0)",
+          "oklch(83% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "soft": {
+        "role": "primary",
+        "displayName": "옅은 녹색 면",
+        "tonalRamp": [
+          "oklch(15% 0.0114 128.6)",
+          "oklch(27% 0.0114 128.6)",
+          "oklch(38% 0.0114 128.6)",
+          "oklch(49% 0.0114 128.6)",
+          "oklch(61% 0.0114 128.6)",
+          "oklch(72% 0.0114 128.6)",
+          "oklch(83% 0.0114 128.6)",
+          "oklch(95% 0.0114 128.6)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "옅은 구분선",
+        "tonalRamp": [
+          "oklch(15% 0.0131 141.8)",
+          "oklch(27% 0.0131 141.8)",
+          "oklch(38% 0.0131 141.8)",
+          "oklch(49% 0.0131 141.8)",
+          "oklch(61% 0.0131 141.8)",
+          "oklch(72% 0.0131 141.8)",
+          "oklch(83% 0.0131 141.8)",
+          "oklch(95% 0.0131 141.8)"
+        ]
+      },
+      "field-line": {
+        "role": "neutral",
+        "displayName": "입력 외곽선",
+        "tonalRamp": [
+          "oklch(15% 0.0233 151.6)",
+          "oklch(27% 0.0233 151.6)",
+          "oklch(38% 0.0233 151.6)",
+          "oklch(49% 0.0233 151.6)",
+          "oklch(61% 0.0233 151.6)",
+          "oklch(72% 0.0233 151.6)",
+          "oklch(83% 0.0233 151.6)",
+          "oklch(95% 0.0233 151.6)"
+        ]
+      },
+      "secondary-text": {
+        "role": "primary",
+        "displayName": "보조 조작 녹색",
+        "tonalRamp": [
+          "oklch(15% 0.0550 166.5)",
+          "oklch(27% 0.0550 166.5)",
+          "oklch(38% 0.0550 166.5)",
+          "oklch(49% 0.0550 166.5)",
+          "oklch(61% 0.0550 166.5)",
+          "oklch(72% 0.0550 166.5)",
+          "oklch(83% 0.0550 166.5)",
+          "oklch(95% 0.0550 166.5)"
+        ]
+      },
+      "secondary-hover": {
+        "role": "primary",
+        "displayName": "보조 조작 강조 면",
+        "tonalRamp": [
+          "oklch(15% 0.0204 138.4)",
+          "oklch(27% 0.0204 138.4)",
+          "oklch(38% 0.0204 138.4)",
+          "oklch(49% 0.0204 138.4)",
+          "oklch(61% 0.0204 138.4)",
+          "oklch(72% 0.0204 138.4)",
+          "oklch(83% 0.0204 138.4)",
+          "oklch(95% 0.0204 138.4)"
+        ]
+      },
+      "danger": {
+        "role": "secondary",
+        "displayName": "중지의 적갈색",
+        "tonalRamp": [
+          "oklch(15% 0.1585 24.7)",
+          "oklch(27% 0.1585 24.7)",
+          "oklch(38% 0.1585 24.7)",
+          "oklch(49% 0.1585 24.7)",
+          "oklch(61% 0.1585 24.7)",
+          "oklch(72% 0.1585 24.7)",
+          "oklch(83% 0.1585 24.7)",
+          "oklch(95% 0.1585 24.7)"
+        ]
+      },
+      "danger-surface": {
+        "role": "secondary",
+        "displayName": "위험 조작의 옅은 면",
+        "tonalRamp": [
+          "oklch(15% 0.0201 28.9)",
+          "oklch(27% 0.0201 28.9)",
+          "oklch(38% 0.0201 28.9)",
+          "oklch(49% 0.0201 28.9)",
+          "oklch(61% 0.0201 28.9)",
+          "oklch(72% 0.0201 28.9)",
+          "oklch(83% 0.0201 28.9)",
+          "oklch(95% 0.0201 28.9)"
+        ]
+      },
+      "danger-hover": {
+        "role": "secondary",
+        "displayName": "위험 조작 강조 면",
+        "tonalRamp": [
+          "oklch(15% 0.0342 29.0)",
+          "oklch(27% 0.0342 29.0)",
+          "oklch(38% 0.0342 29.0)",
+          "oklch(49% 0.0342 29.0)",
+          "oklch(61% 0.0342 29.0)",
+          "oklch(72% 0.0342 29.0)",
+          "oklch(83% 0.0342 29.0)",
+          "oklch(95% 0.0342 29.0)"
+        ]
+      },
+      "video": {
+        "role": "neutral",
+        "displayName": "영상의 짙은 바탕",
+        "tonalRamp": [
+          "oklch(15% 0.0275 172.1)",
+          "oklch(27% 0.0275 172.1)",
+          "oklch(38% 0.0275 172.1)",
+          "oklch(49% 0.0275 172.1)",
+          "oklch(61% 0.0275 172.1)",
+          "oklch(72% 0.0275 172.1)",
+          "oklch(83% 0.0275 172.1)",
+          "oklch(95% 0.0275 172.1)"
+        ]
+      },
+      "focus": {
+        "role": "neutral",
+        "displayName": "포커스의 중간 녹색",
+        "tonalRamp": [
+          "oklch(15% 0.0660 169.2)",
+          "oklch(27% 0.0660 169.2)",
+          "oklch(38% 0.0660 169.2)",
+          "oklch(49% 0.0660 169.2)",
+          "oklch(61% 0.0660 169.2)",
+          "oklch(72% 0.0660 169.2)",
+          "oklch(83% 0.0660 169.2)",
+          "oklch(95% 0.0660 169.2)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "페이지 제목",
+        "purpose": "웹 페이지의 큰 제목."
+      },
+      "title": {
+        "displayName": "주요 하위 제목",
+        "purpose": "웹 카메라 이름과 하위 영역 제목."
+      },
+      "subtitle": {
+        "displayName": "그룹 제목",
+        "purpose": "웹 설정의 작은 그룹 제목."
+      },
+      "body": {
+        "displayName": "본문",
+        "purpose": "웹 설명 문장과 입력 내용."
+      },
+      "label": {
+        "displayName": "조작 라벨",
+        "purpose": "웹 버튼과 입력 항목명."
+      },
+      "caption": {
+        "displayName": "보조 설명",
+        "purpose": "웹 작은 상태와 설명."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "web-state-transition",
+        "value": "background .2s cubic-bezier(.16,1,.3,1), color .2s cubic-bezier(.16,1,.3,1)",
+        "purpose": "웹 버튼·링크의 상태 변화. reduced-motion에서는 끈다."
+      },
+      {
+        "name": "loading-spin",
+        "value": "spin 1.2s linear infinite",
+        "purpose": "대기 아이콘 회전. reduced-motion에서는 끈다."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "medium",
+        "value": "1100px"
+      },
+      {
+        "name": "small",
+        "value": "700px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "기본 버튼",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "실제 웹의 조작 변형과 호버·포커스·비활성 상태.",
+      "html": "<button class=\"ds-button-primary\">카메라 추가</button>",
+      "css": ".ds-button-primary{font-family:MoaSans,sans-serif;min-height:46px;padding:12px 18px;border:0;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;cursor:pointer;transition:background .2s cubic-bezier(.16,1,.3,1),color .2s cubic-bezier(.16,1,.3,1);background:var(--primary,#184e43);color:#fff;} .ds-button-primary:hover{background:#103f35;} .ds-button-primary:focus-visible{outline:3px solid #609783;outline-offset:4px;} .ds-button-primary:disabled{cursor:not-allowed;opacity:.5;} @media(prefers-reduced-motion:reduce){.ds-button-primary{transition:none;}}"
+    },
+    {
+      "name": "보조 버튼",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "실제 웹의 조작 변형과 호버·포커스·비활성 상태.",
+      "html": "<button class=\"ds-button-secondary\">목록으로</button>",
+      "css": ".ds-button-secondary{font-family:MoaSans,sans-serif;min-height:46px;padding:12px 18px;border:0;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;cursor:pointer;transition:background .2s cubic-bezier(.16,1,.3,1),color .2s cubic-bezier(.16,1,.3,1);background:var(--soft,#ecf0e8);color:#244e3e;} .ds-button-secondary:hover{background:#dde7da;} .ds-button-secondary:focus-visible{outline:3px solid #609783;outline-offset:4px;} .ds-button-secondary:disabled{cursor:not-allowed;opacity:.5;} @media(prefers-reduced-motion:reduce){.ds-button-secondary{transition:none;}}"
+    },
+    {
+      "name": "위험 버튼",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "실제 웹의 조작 변형과 호버·포커스·비활성 상태.",
+      "html": "<button class=\"ds-button-danger\">촬영 중지</button>",
+      "css": ".ds-button-danger{font-family:MoaSans,sans-serif;min-height:46px;padding:12px 18px;border:0;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;cursor:pointer;transition:background .2s cubic-bezier(.16,1,.3,1),color .2s cubic-bezier(.16,1,.3,1);background:#fbe9e6;color:var(--danger,#a92f30);} .ds-button-danger:hover{background:#f6d8d3;} .ds-button-danger:focus-visible{outline:3px solid #609783;outline-offset:4px;} .ds-button-danger:disabled{cursor:not-allowed;opacity:.5;} @media(prefers-reduced-motion:reduce){.ds-button-danger{transition:none;}}"
+    },
+    {
+      "name": "이름 입력",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "위쪽 label과 흰색 입력 면.",
+      "html": "<label class=\"ds-label\">카메라 이름<input class=\"ds-field\" placeholder=\"카메라 이름\" /></label>",
+      "css": ".ds-label{font-family:MoaSans,sans-serif;display:flex;flex-direction:column;gap:8px;font-size:14px;font-weight:700;color:#22362f;} .ds-field{font-family:MoaSans,sans-serif;min-height:48px;padding:12px 14px;border:1px solid #bac9bd;border-radius:8px;background:#fff;color:#22362f;font-size:15px;caret-color:var(--primary,#184e43);} .ds-field::placeholder{color:#63766a;} .ds-field:focus-visible{outline:3px solid #609783;outline-offset:4px;}"
+    },
+    {
+      "name": "주 메뉴",
+      "kind": "nav",
+      "description": "세로 메뉴의 활성·호버·포커스 구별.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"주 메뉴\"><button class=\"ds-nav-active\">카메라</button><button>가족과 권한</button><button>우리 집</button></nav>",
+      "css": ".ds-nav{font-family:MoaSans,sans-serif;display:grid;gap:8px;padding:16px;background:#eef1e9;} .ds-nav button{font-family:MoaSans,sans-serif;border:0;padding:14px 16px;text-align:left;border-radius:9px;font-size:14px;color:#566b5c;background:none;cursor:pointer;transition:background .2s cubic-bezier(.16,1,.3,1),color .2s cubic-bezier(.16,1,.3,1);} .ds-nav button.ds-nav-active{background:#dae6d8;color:var(--primary,#184e43);font-weight:700;} .ds-nav button:hover{background:#e2e9dc;} .ds-nav button:focus-visible{outline:3px solid #609783;outline-offset:4px;} @media(prefers-reduced-motion:reduce){.ds-nav button{transition:none;}}"
+    },
+    {
+      "name": "촬영 상태 배지",
+      "kind": "chip",
+      "description": "촬영 상태를 색점과 문장으로 함께 표시하는 비조작 배지.",
+      "html": "<span class=\"ds-badge\"><span class=\"ds-dot\"></span>촬영 중</span>",
+      "css": ".ds-badge{font-family:MoaSans,sans-serif;display:inline-flex;gap:8px;align-items:center;border-radius:6px;background:#d7e8d3;padding:9px 12px;font-size:12px;color:#204e2c;} .ds-dot{width:7px;height:7px;border-radius:50%;background:#6caf80;}"
+    },
+    {
+      "name": "영상 컨테이너",
+      "kind": "card",
+      "refersTo": "media-panel",
+      "description": "실제 영상은 contain으로 배치하는 시청·미리보기 면. 미리보기에는 외부 영상이나 테스트 장면을 넣지 않는다.",
+      "html": "<div class=\"ds-media\"><span class=\"ds-live-state\">시청 준비됨</span></div>",
+      "css": ".ds-media{font-family:MoaSans,sans-serif;background:#172a24;border-radius:14px;position:relative;aspect-ratio:4/3;overflow:hidden;min-width:240px;} .ds-media video{width:100%;height:100%;object-fit:contain;position:absolute;inset:0;} .ds-live-state{position:absolute;top:18px;left:20px;color:#fff;background:#233e35;padding:7px 11px;border-radius:5px;font-size:12px;max-width:85%;}"
+    },
+    {
+      "name": "기기 상태 행",
+      "kind": "custom",
+      "description": "확인할 수 없는 값을 추정하지 않고 문장으로 보여주는 항목·값 구조.",
+      "html": "<dl class=\"ds-status\"><div><dt>전원</dt><dd>기기에서 확인할 수 없음</dd></div><div><dt>탭 상태</dt><dd>탭 열림</dd></div></dl>",
+      "css": ".ds-status{font-family:MoaSans,sans-serif;margin:0;color:#22362f;display:flex;flex-direction:column;} .ds-status>div{display:flex;justify-content:space-between;gap:20px;padding:11px 0;font-size:13px;} .ds-status dt{color:var(--muted,#586b61);flex-shrink:0;} .ds-status dd{margin:0;text-align:right;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "녹색 카메라 운영 화면",
+    "overview": "집을 비운 사람이 지금 확인할 카메라와 허용된 작업을 찾는 운영 화면이다. 따뜻한 회백색 바탕, 짙은 녹색 작업 버튼, 한국어 제목과 상태 문장이 구현의 중심이다. 정보는 평면적인 구분선과 옅은 면으로 묶고, 영상은 어두운 영역에 둔다.\n\n이 문서는 `web/src/style.css`, `web/src/App.tsx`, `mobile/lib/main.dart`에서 관찰한 구현 기록이다. 시청 작업 상태는 `mobile/lib/rtc.dart`의 연결 수명주기도 근거로 한다. 사용자 승인은 Flutter Android 앱·React PC 웹·연결 서버 및 코드로 기능을 먼저 검증하는 방식에 관한 것이다. 승인된 이미지 시안이나 완료된 미술 방향 선택 라운드는 없다. 웹 리뷰의 ship 판정은 기존 세 수정사항에 한정된다.\n\nAndroid는 실제 Galaxy의 dark 모드 카메라 목록과 시청 화면을 `.impeccable/review/phone-android.png`·`viewer-android.png`에서 확인했다. 최종 release APK의 `scripts/device/check-viewer.py` 회귀검사는 실시간 연결, 시청 중 시작 비활성화, 종료 후 다시 시작 가능을 확인했다. `.impeccable/review/native-verdict.md`의 ship 판정은 시청 작업 상태 한 건의 수정 확인 범위다. 이 두 화면의 확인을 light 모드·큰 글자·태블릿·전체 접근성 검증으로 확대하지 않는다.",
+    "keyCharacteristics": [
+      "짙은 녹색의 핵심 작업과 차분한 회백색 바탕",
+      "그림자 없는 구분선·색면 위계",
+      "한국어 제목·상태·권한 문장",
+      "원본 비율을 보존하는 영상 영역"
+    ],
+    "rules": [
+      {
+        "name": "The Labeled State Rule",
+        "body": "촬영·연결 상태는 색점만으로 전달하지 않고 상태 문장과 함께 표시한다.",
+        "section": "colors"
+      },
+      {
+        "name": "The Contained Video Rule",
+        "body": "시청과 송출 미리보기의 영상은 contain으로 맞추어 원본 비율을 보존한다.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Flat Surface Rule",
+        "body": "웹의 기본 면과 조작 상태에는 그림자를 추가하지 않는다. 배경색·구분선·포커스 외곽선으로 위계를 표시한다.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Active Session Rule",
+        "body": "Android 시청 시작 버튼은 연결 중·시청 중 비활성 상태와 해당 문구를 표시한다. 종료 또는 WebRTC peer 연결 실패로 세션이 끝난 뒤 기기 연결·시청 권한 조건이 충족되면 시작을 다시 허용한다.",
+        "section": "components"
+      }
+    ],
+    "dos": [
+      "Do 핵심 조작은 녹색 기본 버튼, 되돌아가기·재연결은 옅은 보조 버튼으로 구분한다.",
+      "Do 촬영 상태는 문장과 색점으로 함께 보여주고, 영상은 원본 비율을 보존한다.",
+      "Do 웹의 작은 화면에서는 탐색과 작업 내용을 한 열로 바꾸고, 키보드 포커스 외곽선을 유지한다.",
+      "Do 웹과 Android의 공통 글꼴·색상 출발점을 유지하되 플랫폼별 컴포넌트 수치는 해당 구현에서 확인한다.",
+      "Do Android 시청 시작 버튼의 문구와 활성 상태를 연결 수명주기에 맞추고, 종료 후 다시 시작 경로를 제공한다."
+    ],
+    "donts": [
+      "Don't 중지·해제의 붉은 조작색을 일반적인 주요 작업에 사용한다.",
+      "Don't 웹의 모바일에서 숨겨진 계정 영역만을 로그아웃의 유일한 경로로 둔다.",
+      "Don't Android의 Material 3 생성 색상·타입·곡률을 웹의 고정 토큰과 동일하다고 기록한다."
+    ]
+  }
+}
