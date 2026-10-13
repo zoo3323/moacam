@@ -4,8 +4,8 @@ import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { createApplication } from '../app.mjs';
 
-async function fixture() {
-  const service = createApplication({ databasePath: ':memory:', publicUrl: 'http://localhost:8080', test: true, stunUrl: '' });
+async function fixture(options = {}) {
+  const service = createApplication({ databasePath: ':memory:', publicUrl: 'http://localhost:8080', test: true, stunUrl: '', ...options });
   service.server.listen(0, '127.0.0.1'); await once(service.server, 'listening');
   const base = `http://127.0.0.1:${service.server.address().port}`;
   const sockets = [];
@@ -150,5 +150,43 @@ test('control permission sends stop to capture device and records the action', a
     await waitFor(() => source.messages.some(m => m.type === 'stop-capture'));
     assert.equal((await f.api('/cameras', 'GET', null, family)).body[0].status.capturing, false);
     assert.ok((await f.api('/audit', 'GET', null, owner)).body.some(e => e.event === 'camera.stopped'));
+  } finally { await f.close(); }
+});
+
+test('a removed family member returns to their own home instead of being locked out', async () => {
+  const f = await fixture(); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
+    const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: true, audio: false, control: false }]);
+    const before = await f.api('/me', 'GET', null, family); assert.equal(before.body.role, 'family');
+    assert.equal((await f.api(`/members/${before.body.user.id}`, 'DELETE', null, owner)).status, 200);
+    const after = await f.api('/me', 'GET', null, family); assert.equal(after.status, 200); assert.equal(after.body.role, 'owner');
+    assert.equal(after.body.homes.length, 1); assert.deepEqual((await f.api('/cameras', 'GET', null, family)).body, []);
+  } finally { await f.close(); }
+});
+
+test('history names the camera or person involved, never an internal id', async () => {
+  const f = await fixture(); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner, '거실');
+    const family = await join(f, owner, 'family@example.com', []);
+    const member = (await f.api('/me', 'GET', null, family)).body.user;
+    assert.equal((await f.api(`/members/${member.id}`, 'PATCH', { role: 'family', grants: [{ cameraId: camera.cameraId, video: true, audio: true, control: false }] }, owner)).status, 200);
+    assert.equal((await f.api(`/members/${member.id}`, 'DELETE', null, owner)).status, 200);
+    const events = (await f.api('/audit', 'GET', null, owner)).body;
+    const detail = name => events.find(e => e.event === name)?.detail;
+    for (const e of events) assert.doesNotMatch(e.detail, /^[0-9a-f]{8}-[0-9a-f]{4}-/, `${e.event} shows an id`);
+    assert.equal(detail('camera.approved'), '거실'); assert.equal(detail('member.permissions'), 'family'); assert.equal(detail('member.removed'), 'family');
+    assert.equal(detail('member.invited'), 'family@example.com');
+  } finally { await f.close(); }
+});
+
+test('a camera whose status timer is throttled stays online while its socket answers pings', async () => {
+  const f = await fixture({ liveWindowMs: 400, sweepMs: 60 }); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
+    const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
+    const viewer = await f.ws(owner); viewer.send(JSON.stringify({ type: 'watch', cameraId: camera.cameraId }));
+    await waitFor(() => viewer.messages.some(m => m.type === 'watching'));
+    await new Promise(r => setTimeout(r, 900));
+    assert.equal((await f.api('/cameras', 'GET', null, owner)).body[0].online, true);
+    assert.equal(viewer.messages.some(m => m.type === 'ended'), false);
   } finally { await f.close(); }
 });

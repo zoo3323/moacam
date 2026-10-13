@@ -51,23 +51,23 @@ export class Capture {
 }
 export class Viewer {
   socket:WebSocket|null=null;peer:RTCPeerConnection|null=null;stream:MediaStream|null=null;id='';candidates:RTCIceCandidateInit[]=[];config:RTCConfiguration={};
-  onStream:(stream:MediaStream|null)=>void=()=>{};onState:(state:string)=>void=()=>{};
+  onStream:(stream:MediaStream|null)=>void=()=>{};onState:(state:string)=>void=()=>{};onEnd:()=>void=()=>{};
   async start(cameraId:string){
     await this.stop();this.onState('연결 중');const ticket=await api('/rtc/ticket','POST',{});this.config={iceServers:ticket.iceServers};
     const socket=new WebSocket(socketUrl(ticket.ticket));this.socket=socket;
     socket.onopen=()=>socket.send(JSON.stringify({type:'watch',cameraId}));
     socket.onmessage=event=>{void this.message(JSON.parse(event.data)).catch(e=>{this.onState(e.message);this.peer?.close();});};
-    socket.onclose=()=>{this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState('연결이 끊겼어요. 다시 연결해 주세요.');};
+    socket.onclose=()=>{this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState('연결이 끊겼어요. 다시 연결해 주세요.');this.onEnd();};
   }
   async message(message:any){
     if(message.type==='watching'){this.id=message.viewerId;this.peer=new RTCPeerConnection(this.config);this.stream=new MediaStream();
       this.peer.ontrack=event=>{this.stream!.addTrack(event.track);this.onStream(this.stream!);};
       this.peer.onicecandidate=event=>{if(event.candidate)this.socket?.send(JSON.stringify({type:'signal',viewerId:this.id,candidate:event.candidate.toJSON()}));};
-      this.peer.onconnectionstatechange=()=>this.onState(this.peer?.connectionState==='connected'?'실시간':this.peer?.connectionState==='failed'?'연결 실패 · 다시 연결해 주세요.':'연결 중');
+      this.peer.onconnectionstatechange=()=>{const state=this.peer?.connectionState;this.onState(state==='connected'?'실시간':state==='failed'?'연결 실패 · 다시 연결해 주세요.':'연결 중');if(state==='failed')this.onEnd();};
     } else if(message.type==='signal'&&this.peer){
       if(message.description){await this.peer.setRemoteDescription(message.description);for(const c of this.candidates)await this.peer.addIceCandidate(c);this.candidates=[];await this.peer.setLocalDescription(await this.peer.createAnswer());this.socket?.send(JSON.stringify({type:'signal',viewerId:this.id,description:this.peer.localDescription?.toJSON()}));}
       if(message.candidate){if(this.peer.remoteDescription)await this.peer.addIceCandidate(message.candidate);else this.candidates.push(message.candidate);}
-    }else if(message.type==='error'||message.type==='ended'){this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState(message.message||message.reason);}
+    }else if(message.type==='error'||message.type==='ended'){this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState(message.message||message.reason);this.onEnd();}
   }
   async stop(){if(this.socket)this.socket.onclose=null;this.socket?.close();this.socket=null;this.peer?.close();this.peer=null;for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.candidates=[];this.onStream(null);}
 }

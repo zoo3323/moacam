@@ -31,6 +31,7 @@ export function createApplication(options = {}) {
   const origin = new URL(publicUrl).origin;
   const production = options.production ?? process.env.NODE_ENV === 'production';
   if (production && !publicUrl.startsWith('https://')) throw new Error('Production requires an HTTPS PUBLIC_URL');
+  const liveWindow = options.liveWindowMs ?? 35000, sweep = options.sweepMs ?? 15000;
   const path = options.databasePath || process.env.DATABASE_PATH || './data/moacam.sqlite';
   if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path);
@@ -67,8 +68,12 @@ export function createApplication(options = {}) {
   }
   function context(req) {
     const user = userFrom(req);
-    const member = get('SELECT role FROM members WHERE home_id=? AND user_id=?', user.home_id, user.id);
-    if (!member) throw fail(403, '이 집에 접근할 권한이 없어요.');
+    let member = get('SELECT role FROM members WHERE home_id=? AND user_id=?', user.home_id, user.id);
+    if (!member) {
+      const own = get("SELECT home_id,role FROM members WHERE user_id=? ORDER BY role='owner' DESC LIMIT 1", user.id);
+      if (!own) throw fail(403, '이 집에 접근할 권한이 없어요.');
+      run('UPDATE users SET home_id=? WHERE id=?', own.home_id, user.id); user.home_id = own.home_id; member = own;
+    }
     return { user, homeId: user.home_id, role: member.role };
   }
   const managerial = ctx => { if (!['owner', 'admin'].includes(ctx.role)) throw fail(403, '관리자만 변경할 수 있어요.'); return ctx; };
@@ -128,7 +133,7 @@ export function createApplication(options = {}) {
   app.use('/api', rateLimit({ windowMs: 60000, limit: options.test ? 10000 : 240, standardHeaders: 'draft-8', legacyHeaders: false }));
   const authLimiter = rateLimit({ windowMs: 15 * 60000, limit: options.test ? 10000 : 30, standardHeaders: 'draft-8', legacyHeaders: false });
   const route = fn => async (req, res, next) => { try { await fn(req, res); } catch (e) { next(e); } };
-  app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.1.0' }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.2.0' }));
   app.post('/api/auth/register', authLimiter, route(async (req, res) => {
     const { email, password, name } = credentialsSchema.extend({ name: z.string().trim().min(1).max(30) }).parse(req.body);
     if (get('SELECT id FROM users WHERE email=?', email)) throw fail(409, '이미 등록된 이메일이에요. 로그인해 주세요.');
@@ -170,7 +175,7 @@ export function createApplication(options = {}) {
     const ctx = context(req);
     const cameras = all('SELECT * FROM cameras WHERE home_id=? ORDER BY rowid', ctx.homeId).map(c => {
       const permissions = scope(ctx.homeId, ctx.user.id, c.id);
-      return { id: c.id, name: c.name, kind: c.kind, permissions, online: sources.has(c.id) && now() - c.last_seen < 35000,
+      return { id: c.id, name: c.name, kind: c.kind, permissions, online: sources.has(c.id) && now() - c.last_seen < liveWindow,
         lastSeen: c.last_seen, status: JSON.parse(c.status), viewers: [...watches.values()].filter(w => w.cameraId === c.id).length,
         pending: ['owner', 'admin'].includes(ctx.role) ? get("SELECT id,agent,phase FROM pairings WHERE camera_id=? AND phase='claimed' AND expires>?", c.id, now()) || null : null };
     }).filter(c => ['owner', 'admin'].includes(ctx.role) || c.permissions.video || c.permissions.audio || c.permissions.control);
@@ -199,7 +204,7 @@ export function createApplication(options = {}) {
     const pair = get("SELECT p.* FROM pairings p JOIN cameras c ON c.id=p.camera_id WHERE p.id=? AND c.home_id=? AND p.phase='claimed' AND p.expires>?", req.params.id, ctx.homeId, now());
     if (!pair) throw fail(404, '만료되었거나 이미 처리한 연결 요청이에요.');
     run("UPDATE pairings SET phase='approved' WHERE id=?", pair.id);
-    audit(ctx.homeId, ctx.user.id, 'camera.approved', pair.camera_id); res.json({ ok: true });
+    audit(ctx.homeId, ctx.user.id, 'camera.approved', get('SELECT name FROM cameras WHERE id=?', pair.camera_id).name); res.json({ ok: true });
   }));
   app.post('/api/device/claim', route((req, res) => {
     const { token } = z.object({ token: z.string().min(32).max(100) }).parse(req.body);
@@ -272,23 +277,24 @@ export function createApplication(options = {}) {
   }));
   app.patch('/api/members/:id', route((req, res) => {
     const ctx = managerial(context(req)); const id = req.params.id;
-    const member = get('SELECT role FROM members WHERE home_id=? AND user_id=?', ctx.homeId, id);
+    const member = get('SELECT m.role,u.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.home_id=? AND m.user_id=?', ctx.homeId, id);
     if (!member) throw fail(404, '구성원을 찾을 수 없어요.');
     if (member.role === 'owner' || (member.role === 'admin' && ctx.role !== 'owner')) throw fail(403, '이 구성원의 권한을 변경할 수 없어요.');
     const { role, grants } = z.object({ role: z.enum(['family', 'admin']), grants: grantsSchema }).parse(req.body);
     if (role === 'admin' && ctx.role !== 'owner') throw fail(403, '집 소유자만 관리자를 지정할 수 있어요.');
     validateGrants(ctx, grants);
     transaction(() => { run('UPDATE members SET role=? WHERE home_id=? AND user_id=?', role, ctx.homeId, id); writeGrants(ctx.homeId, id, grants); });
-    disconnectUser(id, '권한이 변경되어 시청을 종료했어요. 다시 연결해 주세요.'); audit(ctx.homeId, ctx.user.id, 'member.permissions', id); res.json({ ok: true });
+    disconnectUser(id, '권한이 변경되어 시청을 종료했어요. 다시 연결해 주세요.'); audit(ctx.homeId, ctx.user.id, 'member.permissions', member.name); res.json({ ok: true });
   }));
   app.delete('/api/members/:id', route((req, res) => {
-    const ctx = managerial(context(req)); const member = get('SELECT role FROM members WHERE home_id=? AND user_id=?', ctx.homeId, req.params.id);
+    const ctx = managerial(context(req)); const member = get('SELECT m.role,u.name FROM members m JOIN users u ON u.id=m.user_id WHERE m.home_id=? AND m.user_id=?', ctx.homeId, req.params.id);
     if (!member) throw fail(404, '구성원을 찾을 수 없어요.');
     if (member.role === 'owner' || (member.role === 'admin' && ctx.role !== 'owner')) throw fail(403, '이 구성원은 삭제할 수 없어요.');
     transaction(() => { run('DELETE FROM members WHERE home_id=? AND user_id=?', ctx.homeId, req.params.id); run('DELETE FROM grants WHERE home_id=? AND user_id=?', ctx.homeId, req.params.id); });
-    disconnectUser(req.params.id, '가족 접근 권한이 해제됐어요.'); audit(ctx.homeId, ctx.user.id, 'member.removed', req.params.id); res.json({ ok: true });
+    disconnectUser(req.params.id, '가족 접근 권한이 해제됐어요.'); audit(ctx.homeId, ctx.user.id, 'member.removed', member.name); res.json({ ok: true });
   }));
-  app.get('/api/audit', route((req, res) => { const ctx = managerial(context(req)); res.json(all('SELECT a.event,a.detail,a.time,u.name AS actor FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE a.home_id=? ORDER BY a.id DESC LIMIT 50', ctx.homeId)); }));
+  const named = detail => /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(detail) ? get('SELECT name FROM users WHERE id=?', detail)?.name || get('SELECT name FROM cameras WHERE id=?', detail)?.name || '' : detail;
+  app.get('/api/audit', route((req, res) => { const ctx = managerial(context(req)); res.json(all('SELECT a.event,a.detail,a.time,u.name AS actor FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE a.home_id=? ORDER BY a.id DESC LIMIT 50', ctx.homeId).map(e => ({ ...e, detail: named(e.detail) }))); }));
 
   const sources = new Map(), watches = new Map(), sockets = new Set(), tickets = new Map();
   const send = (socket, value) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
@@ -329,8 +335,11 @@ export function createApplication(options = {}) {
   });
   wss.on('connection', socket => {
     sockets.add(socket); socket.alive = true; socket.budget = { start: now(), n: 0 };
-    socket.on('pong', () => { socket.alive = true; });
     const identity = socket.identity;
+    socket.on('pong', () => {
+      socket.alive = true;
+      if (identity.kind === 'camera' && sources.get(identity.cameraId)?.socket === socket) run('UPDATE cameras SET last_seen=? WHERE id=?', now(), identity.cameraId);
+    });
     if (identity.kind === 'camera') {
       disconnectCamera(identity.cameraId, '카메라가 다시 연결됐어요.');
       sources.set(identity.cameraId, { socket }); send(socket, { type: 'ready', cameraId: identity.cameraId });
@@ -360,7 +369,7 @@ export function createApplication(options = {}) {
             const permissions = camera && scope(identity.homeId, identity.userId, camera.id);
             if (!permissions || (!permissions.video && !permissions.audio)) throw fail(403, '이 카메라를 볼 권한이 없어요.');
             const source = sources.get(camera.id);
-            if (!source || now() - camera.last_seen > 35000 || !JSON.parse(camera.status).capturing) throw fail(409, '카메라가 촬영 중이 아니에요.');
+            if (!source || now() - camera.last_seen > liveWindow || !JSON.parse(camera.status).capturing) throw fail(409, '카메라가 촬영 중이 아니에요.');
             if ([...watches.values()].filter(w => w.cameraId === camera.id).length >= 4) throw fail(409, '동시 시청은 카메라당 4명까지 가능해요.');
             const id = randomUUID(); watches.set(id, { socket, source, cameraId: camera.id, userId: identity.userId, sessionHash: identity.sessionHash, homeId: identity.homeId, permissions });
             send(socket, { type: 'watching', viewerId: id, permissions }); send(source.socket, { type: 'watch', viewerId: id, permissions }); audit(camera.home_id, identity.userId, 'camera.viewed', camera.name);
@@ -396,9 +405,9 @@ export function createApplication(options = {}) {
     for (const [id, watch] of watches) {
       const permissions = scope(watch.homeId, watch.userId, watch.cameraId);
       const camera = get('SELECT last_seen FROM cameras WHERE id=?', watch.cameraId);
-      if (!permissions || !get('SELECT 1 FROM sessions WHERE token=? AND expires>?', watch.sessionHash, now()) || !camera || now() - camera.last_seen > 35000) endWatch(id, '접근 권한 또는 카메라 연결이 만료됐어요.');
+      if (!permissions || !get('SELECT 1 FROM sessions WHERE token=? AND expires>?', watch.sessionHash, now()) || !camera || now() - camera.last_seen > liveWindow) endWatch(id, '접근 권한 또는 카메라 연결이 만료됐어요.');
     }
     run('DELETE FROM sessions WHERE expires<?', now()); run('DELETE FROM pairings WHERE expires<?', now()); run('DELETE FROM invites WHERE expires<?', now());
-  }, 15000); timer.unref();
+  }, sweep); timer.unref();
   return { app, server, db, wss, async close() { clearInterval(timer); for (const socket of sockets) socket.terminate(); wss.close(); await new Promise(resolve => server.listening ? server.close(resolve) : resolve()); db.close(); } };
 }

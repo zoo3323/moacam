@@ -284,6 +284,18 @@ class RtcLink {
     }
   }
 
+  /// 이 폰의 전원·배터리·화면 상태를 읽는다. 촬영 전에도 쓸 수 있다.
+  Future<void> readPower() async {
+    try {
+      power = Map<String, dynamic>.from(
+        await platform.invokeMethod('powerState'),
+      );
+    } catch (_) {
+      power = {};
+    }
+    onChange?.call();
+  }
+
   Future<void> report() async {
     try {
       power = Map<String, dynamic>.from(

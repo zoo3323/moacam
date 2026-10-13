@@ -1,0 +1,157 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:moacam/api.dart';
+import 'package:moacam/screens/family.dart';
+import 'package:moacam/screens/home.dart';
+import 'package:moacam/screens/watch.dart';
+import 'package:moacam/store.dart';
+import 'package:moacam/ui/theme.dart';
+
+import 'support/sample_api.dart';
+
+Future<HomeStore> ready(WidgetTester tester, Api api) async {
+  final store = HomeStore(api);
+  await tester.runAsync(store.refresh);
+  return store;
+}
+
+Future<void> show(WidgetTester tester, Widget page) async {
+  await tester.binding.setSurfaceSize(const Size(360, 780));
+  await tester.pumpWidget(MaterialApp(theme: buildMoaTheme(), home: page));
+  await tester.pump();
+}
+
+void main() {
+  setUp(() {
+    // 화면 켜짐 유지는 폰에만 있다. 시험에서는 받은 척만 한다.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMessageHandler(
+          'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+          (_) async => const StandardMessageCodec().encodeMessage(<Object?>[]),
+        );
+    // 로그인 정보를 넣어 두는 보안 저장소도 폰에만 있다.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+          (_) async => null,
+        );
+  });
+
+  Finder box(String label) =>
+      find.byWidgetPredicate((w) => w is Checkbox && w.semanticLabel == label);
+
+  testWidgets('카메라 홈: 켜진 카메라는 이름 판으로, 꺼진 카메라는 지난 연결 시각만 보여 준다', (tester) async {
+    final api = SampleApi();
+    final store = await ready(tester, api);
+    await show(tester, HomeShell(api: api, onLogout: () {}, store: store));
+    expect(find.bySemanticsLabel(RegExp('거실 폰 실시간 보기')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('현관 노트북 실시간 보기')), findsOneWidget);
+    expect(find.text('Android 폰 · 전원 연결됨 · 94%'), findsOneWidget);
+    expect(find.text('연결 안 됨 · 마지막 연결 34분 전'), findsOneWidget);
+    // 끊기기 전의 배터리(80%)를 지금 상태처럼 보여 주지 않는다.
+    expect(find.textContaining('80%'), findsNothing);
+  });
+
+  testWidgets('연결 요청은 관리자에게만 보이고 승인하면 서버에 전한다', (tester) async {
+    final api = SampleApi();
+    final store = await ready(tester, api);
+    await show(tester, HomeShell(api: api, onLogout: () {}, store: store));
+    expect(find.text('새 기기의 연결 요청'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('연결 승인'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    expect(api.requests, contains('POST /pairings/p1/approve'));
+
+    final family = SampleApi(role: 'family');
+    await show(
+      tester,
+      HomeShell(
+        key: const ValueKey('family'),
+        api: family,
+        onLogout: () {},
+        store: await ready(tester, family),
+      ),
+    );
+    expect(find.text('연결 승인'), findsNothing);
+    expect(find.text('카메라 추가'), findsNothing);
+    expect(find.bySemanticsLabel('가족'), findsNothing);
+    expect(find.bySemanticsLabel('우리 집'), findsOneWidget);
+  });
+
+  testWidgets('서버에 닿지 못하면 다시 시도하거나 로그아웃해 서버 주소를 바꿀 수 있다', (tester) async {
+    final api = SampleApi(
+      fail: ApiException('서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.', 502),
+    );
+    var left = false;
+    await show(
+      tester,
+      HomeShell(
+        api: api,
+        onLogout: () => left = true,
+        store: await ready(tester, api),
+      ),
+    );
+    expect(find.text('서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.'), findsOneWidget);
+    expect(find.text('다시 시도'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('로그아웃하고 서버 주소 바꾸기'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    expect(left, isTrue);
+  });
+
+  testWidgets('꺼진 카메라는 볼 수 없고 지난 전원·화면 상태를 숨긴다', (tester) async {
+    final api = SampleApi();
+    final store = await ready(tester, api);
+    await show(
+      tester,
+      WatchPage(api: api, store: store, cameraId: 'c3', colorIndex: 2),
+    );
+    final start = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '시청 시작'),
+    );
+    expect(start.onPressed, isNull);
+    expect(find.text('마지막 연결 34분 전'), findsOneWidget);
+    expect(find.text('전원'), findsNothing);
+    expect(find.text('카메라가 연결되면 볼 수 있어요.'), findsOneWidget);
+  });
+
+  testWidgets('켜진 카메라는 시청을 시작할 수 있고 기기 상태를 다 보여 준다', (tester) async {
+    final api = SampleApi();
+    final store = await ready(tester, api);
+    await show(
+      tester,
+      WatchPage(api: api, store: store, cameraId: 'c1', colorIndex: 0),
+    );
+    final start = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '시청 시작'),
+    );
+    expect(start.onPressed, isNotNull);
+    expect(find.text('전원 연결됨 · 94%'), findsOneWidget);
+    expect(find.text('화면 꺼짐'), findsOneWidget);
+    expect(find.text('사용 중'), findsOneWidget);
+    await tester.tap(find.text('내 접근 범위'));
+    await tester.pump();
+    expect(find.text('허용'), findsNWidgets(3));
+  });
+
+  testWidgets('권한 설정: 고른 권한만 서버에 보낸다', (tester) async {
+    final api = SampleApi();
+    final store = await ready(tester, api);
+    final members = await tester.runAsync(store.members);
+    final mom = members!.last;
+    await show(tester, PermissionPage(store: store, member: mom));
+    // 엄마는 거실 폰의 영상·소리를 이미 가지고 있다.
+    expect(tester.widget<Checkbox>(box('거실 폰 영상 보기')).value, isTrue);
+    expect(tester.widget<Checkbox>(box('현관 노트북 영상 보기')).value, isFalse);
+    await tester.tap(box('현관 노트북 영상 보기'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('권한 저장'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    expect(api.requests, contains('PATCH /members/u3'));
+  });
+}

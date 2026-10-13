@@ -12,3 +12,10 @@ mobile/build/
 mobile/android/local.properties
 .impeccable/config.local.json
 .impeccable/preview.local.json
+.impeccable/mocks/
+.impeccable/build/
+.impeccable/review/*
+!.impeccable/review/shots.mjs
+web/tsconfig.tsbuildinfo
+.DS_Store
+__pycache__/

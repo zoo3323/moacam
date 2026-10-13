@@ -51,3 +51,25 @@ test('phone-sized sign up and pending pairing management are usable',async({page
   await page.getByRole('button',{name:'로그아웃',exact:true}).filter({visible:true}).click();
   await expect(page.getByRole('heading',{name:'다시 만나서 반가워요'})).toBeVisible();
 });
+test('reload while waiting for approval keeps waiting; a stopped camera lets the viewer start again',async({browser})=>{
+  const owner=await browser.newContext({baseURL:'http://localhost:8123',permissions:['camera','microphone'],viewport:{width:1280,height:900}});
+  await api(owner,'/auth/register',{email:'owner-resume@example.com',name:'이어 보기 테스트',password:'moacam-test-1234'});
+  const pairing=await api(owner,'/cameras',{name:'현관 테스트 카메라',kind:'web'});
+  const capture=await owner.newPage();await capture.goto(pairing.url);
+  await expect(capture.getByText('승인 기다리는 중')).toBeVisible();
+  await capture.reload();
+  await expect(capture.getByText('승인 기다리는 중')).toBeVisible();
+  await api(owner,`/pairings/${pairing.pairingId}/approve`,{});
+  await capture.getByRole('button',{name:'카메라 시작'}).click();
+  await expect(capture.getByText('촬영 중',{exact:true})).toBeVisible();
+  const viewer=await owner.newPage();await viewer.goto('/');
+  await viewer.getByRole('button',{name:'실시간 보기'}).click();
+  await viewer.getByRole('button',{name:'시청 시작'}).click();
+  const video=viewer.getByLabel('실시간 카메라 영상');
+  await expect.poll(()=>video.evaluate((el:HTMLVideoElement)=>el.videoWidth)).toBeGreaterThan(0);
+  await expect(viewer.getByRole('button',{name:'시청 시작'})).toHaveCount(0);
+  await capture.getByRole('button',{name:'촬영 중지'}).click();
+  await expect(viewer.getByText('카메라 촬영이 중지됐어요.')).toBeVisible();
+  await expect(viewer.getByRole('button',{name:'시청 시작'})).toBeVisible();
+  await owner.close();
+});

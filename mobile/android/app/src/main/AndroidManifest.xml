@@ -15,7 +15,7 @@
         android:label="모아캠"
         android:allowBackup="false"
         android:name="${applicationName}"
-        android:icon="@drawable/ic_moacam">
+        android:icon="@mipmap/ic_launcher">
         <service android:name=".CaptureService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="camera|microphone" />
         <activity
             android:name=".MainActivity"
