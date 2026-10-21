@@ -24,3 +24,4 @@ __pycache__/
 *.keystore
 mobile/android/key.properties
 .wrangler/
+.dev.vars

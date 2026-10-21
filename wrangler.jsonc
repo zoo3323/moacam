@@ -10,9 +10,11 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/signal"]
   },
-  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  // HUB는 집마다 하나(idFromName(집 ID)), PERSON은 사람마다 하나(idFromName(Firebase uid)).
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }, { "name": "PERSON", "class_name": "Person" }] },
   // 무료 플랜은 SQLite 저장소를 쓰는 Durable Object만 만들 수 있다.
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  // v1 때 모든 집이 들어 있던 객체(이름 'main')는 v2부터 쓰지 않는다. 지우지 않고 그대로 둔다.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }, { "tag": "v2", "new_sqlite_classes": ["Person"] }],
   "vars": {
     // Firebase 프로젝트와 workers.dev 주소가 정해지면 채운다.
     "FIREBASE_PROJECT_ID": "moacam-45a47",

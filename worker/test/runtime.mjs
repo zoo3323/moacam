@@ -97,6 +97,21 @@ try {
   await until(device, m => m.type === 'stop-capture', 'stop-capture');
   ok('원격 촬영 중지');
 
+  const family = await idToken(`family-${Date.now()}@example.com`);
+  const familyEmail = JSON.parse(Buffer.from(family.split('.')[1], 'base64url')).email;
+  assert.equal((await api('/account', 'POST', { name: '가족' }, family)).status, 201);
+  const ownHome = (await api('/me', 'GET', null, family)).body.home.id;
+  assert.notEqual(ownHome, (await api('/me', 'GET', null, owner)).body.home.id);
+  assert.deepEqual((await api('/cameras', 'GET', null, family)).body, []);
+  const invite = await api('/invites', 'POST', { email: familyEmail, role: 'family', grants: [] }, owner);
+  assert.equal((await api('/invites/accept', 'POST', { token: invite.body.token }, family)).status, 200);
+  const joined = (await api('/me', 'GET', null, family)).body;
+  assert.equal(joined.role, 'family'); assert.equal(joined.homes.length, 2);
+  assert.equal((await api(`/members/${joined.user.id}`, 'DELETE', null, owner)).status, 200);
+  const back = (await api('/me', 'GET', null, family)).body;
+  assert.equal(back.home.id, ownHome); assert.equal(back.homes.length, 1);
+  ok('집마다 따로인 객체: 초대 수락과 내보내기가 사람 객체에 반영됨');
+
   assert.equal((await api('/account/delete', 'POST', {}, owner)).status, 200);
   await until(device, m => m.type === 'revoked', 'revoked');
   assert.equal((await api('/device/me', 'GET', null, active.body.credential)).status, 401);

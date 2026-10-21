@@ -122,7 +122,7 @@ test('media permission reaches sender; revocation ends existing peers immediatel
     const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
     const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: true, audio: false, control: false }]);
     const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
-    await waitFor(() => f.service.db.prepare('SELECT last_seen FROM cameras WHERE id=?').get(camera.cameraId).last_seen > 0);
+    await waitFor(() => f.service.camera(camera.cameraId).last_seen > 0);
     const viewer = await f.ws(family); viewer.send(JSON.stringify({ type: 'watch', cameraId: camera.cameraId }));
     await waitFor(() => source.messages.some(m => m.type === 'watch'));
     const watch = source.messages.find(m => m.type === 'watch'); assert.equal(watch.permissions.audio, false); assert.equal(watch.permissions.video, true);
@@ -138,7 +138,7 @@ test('removing device disconnects active viewer and invalidates camera credentia
   const f = await fixture(); try {
     const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
     const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
-    await waitFor(() => f.service.db.prepare('SELECT last_seen FROM cameras WHERE id=?').get(camera.cameraId).last_seen > 0);
+    await waitFor(() => f.service.camera(camera.cameraId).last_seen > 0);
     const viewer = await f.ws(owner); viewer.send(JSON.stringify({ type: 'watch', cameraId: camera.cameraId })); await waitFor(() => source.messages.some(m => m.type === 'watch'));
     assert.equal((await f.api(`/cameras/${camera.cameraId}`, 'DELETE', null, owner)).status, 200);
     await waitFor(() => viewer.messages.some(m => m.type === 'ended')); assert.equal((await f.api('/device/ticket', 'POST', {}, camera.device)).status, 401);
@@ -161,7 +161,7 @@ test('socket tickets cannot be reused and malformed status cannot spoof power', 
   const f = await fixture(); try {
     const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
     const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: { ...state, battery: 999 } }));
-    await waitFor(() => source.messages.some(m => m.type === 'error')); assert.equal(f.service.db.prepare('SELECT last_seen FROM cameras WHERE id=?').get(camera.cameraId).last_seen, 0);
+    await waitFor(() => source.messages.some(m => m.type === 'error')); assert.equal(f.service.camera(camera.cameraId).last_seen, 0);
     const ticket = await f.api('/rtc/ticket', 'POST', {}, owner);
     const url = f.base.replace('http', 'ws') + '/signal?ticket=' + ticket.body.ticket;
     const first = new WebSocket(url); first.on('error', () => {}); await once(first, 'open'); first.terminate();
@@ -174,7 +174,7 @@ test('control permission sends stop to capture device and records the action', a
     const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
     const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: false, audio: true, control: true }]);
     const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
-    await waitFor(() => f.service.db.prepare('SELECT last_seen FROM cameras WHERE id=?').get(camera.cameraId).last_seen > 0);
+    await waitFor(() => f.service.camera(camera.cameraId).last_seen > 0);
     assert.equal((await f.api(`/cameras/${camera.cameraId}/stop`, 'POST', {}, family)).status, 200);
     await waitFor(() => source.messages.some(m => m.type === 'stop-capture'));
     assert.equal((await f.api('/cameras', 'GET', null, family)).body[0].status.capturing, false);
@@ -258,7 +258,7 @@ test('a family member deleting their account leaves the home intact and their na
 
 async function live(f, camera) {
   const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
-  await waitFor(() => f.service.db.prepare('SELECT last_seen FROM cameras WHERE id=?').get(camera.cameraId).last_seen > 0);
+  await waitFor(() => f.service.camera(camera.cameraId).last_seen > 0);
   return source;
 }
 async function watching(f, token, cameraId) {
@@ -307,5 +307,46 @@ test('a long watch is asked whether to continue; answering keeps it, silence end
     await waitFor(() => viewer.messages.some(m => m.type === 'ended'));
     assert.match(viewer.messages.find(m => m.type === 'ended').reason, /오래 켜 두어/);
     assert.ok(source.messages.some(m => m.type === 'unwatch'), '카메라 쪽 연결도 닫는다');
+  } finally { await f.close(); }
+});
+
+test('each home lives in its own object; a token cannot be steered into another home', async () => {
+  const f = await fixture(); try {
+    const a = await f.register('a@example.com'), b = await f.register('b@example.com');
+    const camA = await f.paired(a, 'A 거실'), camB = await f.paired(b, 'B 거실');
+    const homeA = (await f.api('/me', 'GET', null, a)).body.home.id, homeB = (await f.api('/me', 'GET', null, b)).body.home.id;
+    assert.notEqual(homeA, homeB);
+    assert.ok(camA.device.startsWith(`${homeA}.`) && camB.device.startsWith(`${homeB}.`), '기기 토큰 앞에 집 ID');
+    assert.equal(f.service.home(homeA) === f.service.home(homeB), false);
+    assert.deepEqual((await f.api('/cameras', 'GET', null, a)).body.map(c => c.name), ['A 거실']);
+    // A의 비밀값에 B의 집 ID를 붙여도 B 집에는 그런 기기가 없다.
+    const forged = `${homeB}.${camA.device.split('.')[1]}`;
+    assert.equal((await f.api('/device/me', 'GET', null, forged)).status, 401);
+    assert.equal((await f.api('/device/me', 'GET', null, 'not-a-home.secret')).status, 401);
+    assert.equal((await f.api('/device/me', 'GET', null, camA.device)).body.name, 'A 거실');
+    // B가 A 집 카메라를 시청하려 해도 B의 입장권은 B 집 소켓이라 A 카메라가 없다.
+    const viewer = await f.ws(b); viewer.send(JSON.stringify({ type: 'watch', cameraId: camA.cameraId }));
+    await waitFor(() => viewer.messages.some(m => m.type === 'error'));
+    assert.equal((await f.api('/home/select', 'POST', { homeId: homeA }, b)).status, 403);
+  } finally { await f.close(); }
+});
+
+test('a person in two homes switches between them; role changes and removal reach their home list', async () => {
+  const f = await fixture(); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
+    const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: true, audio: false, control: false }]);
+    let me = (await f.api('/me', 'GET', null, family)).body;
+    assert.equal(me.homes.length, 2); assert.equal(me.role, 'family');
+    const shared = me.home.id, own = me.homes.find(h => h.role === 'owner').id;
+    assert.equal((await f.api(`/members/${me.user.id}`, 'PATCH', { role: 'admin', grants: [] }, owner)).status, 200);
+    me = (await f.api('/me', 'GET', null, family)).body;
+    assert.equal(me.role, 'admin'); assert.equal(me.homes.find(h => h.id === shared).role, 'admin');
+    assert.equal((await f.api('/home/select', 'POST', { homeId: own }, family)).status, 200);
+    assert.deepEqual((await f.api('/cameras', 'GET', null, family)).body, []);
+    assert.equal((await f.api('/home/select', 'POST', { homeId: shared }, family)).status, 200);
+    assert.equal((await f.api('/cameras', 'GET', null, family)).body.length, 1);
+    assert.equal((await f.api(`/members/${me.user.id}`, 'DELETE', null, owner)).status, 200);
+    me = (await f.api('/me', 'GET', null, family)).body;
+    assert.equal(me.home.id, own); assert.deepEqual(me.homes.map(h => h.id), [own]);
   } finally { await f.close(); }
 });
