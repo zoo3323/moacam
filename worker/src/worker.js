@@ -35,7 +35,7 @@ export class Hub extends DurableObject {
           lastPing: ws => ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() || 0,
         },
         schedule: at => ctx.storage.setAlarm(at),
-        verifyToken: firebaseVerifier({ projectId: env.FIREBASE_PROJECT_ID }),
+        verifyToken: firebaseVerifier({ projectId: env.FIREBASE_PROJECT_ID, keysUrl: env.FIREBASE_KEYS_URL || undefined }),
         iceServers, relayConfigured: !!env.TURN_KEY_ID,
         publicUrl: env.PUBLIC_URL,
         limits: { cameras: number(env.MAX_CAMERAS_PER_HOME), members: number(env.MAX_MEMBERS_PER_HOME), viewersPerCamera: number(env.MAX_VIEWERS_PER_CAMERA),

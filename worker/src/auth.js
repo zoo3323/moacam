@@ -6,14 +6,15 @@ const decode = part => Uint8Array.from(atob(part.replace(/-/g, '+').replace(/_/g
 const json = part => JSON.parse(text.decode(decode(part)));
 const denied = message => Object.assign(new Error(message), { status: 401 });
 
-async function defaultKeys() {
-  const response = await fetch(KEYS_URL);
+const fetchFrom = url => async () => {
+  const response = await fetch(url);
   if (!response.ok) throw new Error('Firebase key fetch failed');
   const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get('cache-control') || '')?.[1] || 3600);
   return { keys: (await response.json()).keys, maxAge };
-}
+};
 
-export function firebaseVerifier({ projectId, fetchKeys = defaultKeys, now = Date.now }) {
+// keysUrl은 맥에서 Cloudflare 실행 환경을 시험할 때만 바꾼다(배포 설정에는 넣지 않는다).
+export function firebaseVerifier({ projectId, keysUrl = KEYS_URL, fetchKeys = fetchFrom(keysUrl), now = Date.now }) {
   if (!projectId) throw new Error('FIREBASE_PROJECT_ID is required');
   let cache = { keys: new Map(), until: 0 };
   async function key(kid) {

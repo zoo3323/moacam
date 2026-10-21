@@ -158,7 +158,7 @@ void main() {
   testWidgets('계정 삭제: 비밀번호가 틀리면 그대로 남고, 맞으면 서버에서 지운 뒤 로그인 화면으로 간다', (
     tester,
   ) async {
-    final api = _DeletableApi()..token = 'session';
+    final api = _DeletableApi()..user = 'u1';
     var left = false;
     await show(
       tester,
@@ -170,7 +170,12 @@ void main() {
     );
     await tester.tap(find.text('우리 집'));
     await tester.pump();
-    await tester.ensureVisible(find.text('계정 삭제'));
+    // 서버 주소가 길면 버튼이 화면 아래 끝에 걸리므로 가운데까지 올린다.
+    final list = find
+        .ancestor(of: find.text('로그아웃'), matching: find.byType(Scrollable))
+        .first;
+    await tester.drag(list, const Offset(0, -600));
+    await tester.pump();
     await tester.tap(find.text('계정 삭제'));
     await tester.pump();
     expect(find.textContaining('되돌릴 수 없어요'), findsOneWidget);
@@ -196,32 +201,23 @@ void main() {
     await send('wrong-password-1');
     expect(find.text('비밀번호가 맞지 않아요.'), findsOneWidget);
     expect(left, isFalse);
-    expect(api.token, 'session');
+    expect(api.user, 'u1');
 
     await send('right-password-1');
     expect(left, isTrue);
-    expect(api.token, isNull);
-    expect(api.requests.where((r) => r == 'POST /account/delete').length, 2);
+    expect(api.user, isNull);
+    expect(api.requests.where((r) => r == 'POST /account/delete').length, 1);
   });
 }
 
-/// 계정 삭제 요청에 비밀번호가 맞을 때만 응한다.
+/// 비밀번호가 맞을 때만 계정을 지운다(실제 앱은 Firebase가 비밀번호를 확인한 뒤 서버에 지우라고 한다).
 class _DeletableApi extends SampleApi {
   @override
-  Future<dynamic> call(
-    String path, {
-    String method = 'GET',
-    dynamic body,
-    String? device,
-    String? claim,
-  }) async {
-    if (path != '/account/delete') {
-      return super.call(path, method: method, body: body);
-    }
-    requests.add('$method $path');
-    if (body['password'] != 'right-password-1') {
+  Future<void> deleteAccount(String password) async {
+    if (password != 'right-password-1') {
       throw ApiException('비밀번호가 맞지 않아요.', 403);
     }
-    return {'ok': true};
+    requests.add('POST /account/delete');
+    user = null;
   }
 }

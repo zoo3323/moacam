@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'api.dart';
 import 'models.dart';
@@ -23,9 +23,22 @@ class HomeStore extends ChangeNotifier {
   /// 한 번이라도 불러왔는지. 못 불러왔으면 화면은 빠져나갈 길(다시 시도·서버 바꾸기)을 보여 준다.
   bool get loaded => me != null;
 
+  AppLifecycleListener? _life;
+  bool _visible = true;
+
+  /// 목록은 앱이 화면에 있을 때만 30초마다 새로 받고, 앱으로 돌아오면 바로 받는다(무료 요청 한도를 아끼려고).
   void start() {
     unawaited(refresh());
-    _timer ??= Timer.periodic(const Duration(seconds: 5), (_) => refresh());
+    _timer ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_visible) refresh();
+    });
+    _life ??= AppLifecycleListener(
+      onShow: () {
+        _visible = true;
+        refresh();
+      },
+      onHide: () => _visible = false,
+    );
   }
 
   Future<void> refresh() async {
@@ -149,6 +162,7 @@ class HomeStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _life?.dispose();
     _timer?.cancel();
     super.dispose();
   }

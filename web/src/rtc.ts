@@ -15,7 +15,7 @@ async function capRelay(peer:RTCPeerConnection){
 }
 export class Capture {
   socket:WebSocket|null=null; stream:MediaStream|null=null; peers=new Map<string,RTCPeerConnection>(); candidates=new Map<string,RTCIceCandidateInit[]>();
-  running=false; timer:ReturnType<typeof setInterval>|null=null; retry:ReturnType<typeof setTimeout>|null=null; wake:WakeLockSentinel|null=null;
+  running=false; ticks=0; timer:ReturnType<typeof setInterval>|null=null; retry:ReturnType<typeof setTimeout>|null=null; wake:WakeLockSentinel|null=null;
   config:RTCConfiguration={}; onChange:()=>void=()=>{}; onError:(message:string)=>void=()=>{};
   async start(deviceId:string,microphone:boolean){
     if (!window.isSecureContext) throw new Error('카메라 연결에는 HTTPS 주소가 필요해요.');
@@ -23,7 +23,9 @@ export class Capture {
     for(const track of this.stream.getTracks())track.onended=()=>{this.stop();this.onError('카메라 연결이 끊겼어요. 장치를 확인하고 다시 시작해 주세요.');};
     this.running=true;
     await this.connect();
-    this.timer=setInterval(()=>this.report(),10000);this.onChange();
+    // 30초마다 'ping'(서버가 깨지 않고 바로 답한다)으로 연결을 살려 두고, 상태는 1분마다·화면이 바뀔 때 보낸다.
+    this.timer=setInterval(()=>{if(this.socket?.readyState===WebSocket.OPEN)this.socket.send('ping');if(++this.ticks%2===0)void this.report();},30000);
+    document.addEventListener('visibilitychange',this.visible);this.onChange();
   }
   async connect(){
     if(!this.running)return;
@@ -31,7 +33,7 @@ export class Capture {
       const ticket=await api('/device/ticket','POST',{});this.config={iceServers:ticket.iceServers};
       const socket=new WebSocket(socketUrl(ticket.ticket));this.socket=socket;
       socket.onopen=()=>{this.report();this.onChange();};
-      socket.onmessage=event=>{void this.message(JSON.parse(event.data)).catch(e=>this.onError(e.message));};
+      socket.onmessage=event=>{if(event.data==='pong')return;void this.message(JSON.parse(event.data)).catch(e=>this.onError(e.message));};
       socket.onclose=()=>{for(const id of this.peers.keys())this.endPeer(id);this.onChange();if(this.running)this.retry=setTimeout(()=>void this.connect(),2500);};
     } catch(e){this.onError((e as Error).message);if(this.running)this.retry=setTimeout(()=>void this.connect(),5000);}
   }
@@ -59,11 +61,12 @@ export class Capture {
     try{const n=navigator as Navigator&{getBattery?:()=>Promise<{level:number;charging:boolean}>};if(n.getBattery){const b=await n.getBattery();battery=Math.round(b.level*100);charging=b.charging;}}catch{/* unavailable */}
     this.send({type:'status',status:{capturing:!!this.stream?.getVideoTracks().some(t=>t.readyState==='live'),microphone:!!this.stream?.getAudioTracks().length,battery,charging,display:document.visibilityState==='visible'?'visible':'hidden',wakeLock:!!this.wake&&!this.wake.released,source:'web'}});
   }
+  visible=()=>{void this.report();};
   async keepScreen(){try{this.wake=await navigator.wakeLock.request('screen');this.wake.addEventListener('release',()=>{this.wake=null;this.onChange();void this.report();});this.onChange();void this.report();}catch{throw new Error('이 브라우저에서는 화면 켜짐 유지 요청을 사용할 수 없어요.');}}
-  async stop(){this.running=false;if(this.retry)clearTimeout(this.retry);if(this.timer)clearInterval(this.timer);for(const track of this.stream?.getTracks()||[]){track.onended=null;track.stop();}this.stream=null;for(const id of this.peers.keys())this.endPeer(id);await this.wake?.release();this.wake=null;await this.report();this.socket?.close();this.socket=null;this.onChange();}
+  async stop(){this.running=false;document.removeEventListener('visibilitychange',this.visible);if(this.retry)clearTimeout(this.retry);if(this.timer)clearInterval(this.timer);for(const track of this.stream?.getTracks()||[]){track.onended=null;track.stop();}this.stream=null;for(const id of this.peers.keys())this.endPeer(id);await this.wake?.release();this.wake=null;await this.report();this.socket?.close();this.socket=null;this.onChange();}
 }
 export class Viewer {
-  socket:WebSocket|null=null;peer:RTCPeerConnection|null=null;stream:MediaStream|null=null;id='';candidates:RTCIceCandidateInit[]=[];config:RTCConfiguration={};
+  socket:WebSocket|null=null;peer:RTCPeerConnection|null=null;stream:MediaStream|null=null;id='';pinger:ReturnType<typeof setInterval>|null=null;candidates:RTCIceCandidateInit[]=[];config:RTCConfiguration={};
   onStream:(stream:MediaStream|null)=>void=()=>{};onState:(state:string)=>void=()=>{};onEnd:()=>void=()=>{};
   /** 오래 켜 두면 서버가 계속 볼지 묻는다. 남은 초를 주고, 물음이 끝나면 null. */
   onAsk:(seconds:number|null)=>void=()=>{};
@@ -71,9 +74,9 @@ export class Viewer {
   async start(cameraId:string){
     await this.stop();this.onState('연결 중');const ticket=await api('/rtc/ticket','POST',{});this.config={iceServers:ticket.iceServers};
     const socket=new WebSocket(socketUrl(ticket.ticket));this.socket=socket;
-    socket.onopen=()=>socket.send(JSON.stringify({type:'watch',cameraId}));
-    socket.onmessage=event=>{void this.message(JSON.parse(event.data)).catch(e=>{this.onState(e.message);this.peer?.close();});};
-    socket.onclose=()=>{this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState('연결이 끊겼어요. 다시 연결해 주세요.');this.onAsk(null);this.onEnd();};
+    socket.onopen=()=>{socket.send(JSON.stringify({type:'watch',cameraId}));this.pinger=setInterval(()=>{if(socket.readyState===WebSocket.OPEN)socket.send('ping');},30000);};
+    socket.onmessage=event=>{if(event.data==='pong')return;void this.message(JSON.parse(event.data)).catch(e=>{this.onState(e.message);this.peer?.close();});};
+    socket.onclose=()=>{if(this.pinger)clearInterval(this.pinger);this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState('연결이 끊겼어요. 다시 연결해 주세요.');this.onAsk(null);this.onEnd();};
   }
   async message(message:any){
     if(message.type==='watching'){this.id=message.viewerId;this.peer=new RTCPeerConnection(this.config);this.stream=new MediaStream();
@@ -86,5 +89,5 @@ export class Viewer {
     }else if(message.type==='still-watching'){this.onAsk(message.seconds);
     }else if(message.type==='error'||message.type==='ended'){this.onAsk(null);this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState(message.message||message.reason);this.onEnd();}
   }
-  async stop(){this.onAsk(null);if(this.socket)this.socket.onclose=null;this.socket?.close();this.socket=null;this.peer?.close();this.peer=null;for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.candidates=[];this.onStream(null);}
+  async stop(){this.onAsk(null);if(this.pinger)clearInterval(this.pinger);this.pinger=null;if(this.socket)this.socket.onclose=null;this.socket?.close();this.socket=null;this.peer?.close();this.peer=null;for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.candidates=[];this.onStream(null);}
 }

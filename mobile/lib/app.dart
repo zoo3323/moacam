@@ -18,7 +18,8 @@ class MoaApp extends StatefulWidget {
 class _MoaAppState extends State<MoaApp> {
   late final api = widget.api ?? Api();
   final navigator = GlobalKey<NavigatorState>();
-  bool loaded = false;
+  // 로그인 → 이메일 인증 → 이름(내 집 만들기) → 홈 순서로 보낸다.
+  _Stage stage = _Stage.loading;
   @override
   void initState() {
     super.initState();
@@ -26,11 +27,25 @@ class _MoaAppState extends State<MoaApp> {
     api.onSessionExpired = () {
       if (!mounted) return;
       navigator.currentState?.popUntil((route) => route.isFirst);
-      setState(() {});
+      setState(() => stage = _Stage.login);
     };
-    api.load().then((_) {
-      if (mounted) setState(() => loaded = true);
-    });
+    api.load().then((_) => route());
+  }
+
+  Future<void> route() async {
+    var next = _Stage.home;
+    if (api.user == null) {
+      next = _Stage.login;
+    } else if (!api.verified) {
+      next = _Stage.verify;
+    } else {
+      try {
+        if (!await api.ensureProfile()) next = _Stage.name;
+      } catch (_) {
+        // 서버에 닿지 못하면 홈으로 보낸다. 홈은 다시 시도·서버 바꾸기 길을 보여 준다.
+      }
+    }
+    if (mounted) setState(() => stage = next);
   }
 
   @override
@@ -51,14 +66,20 @@ class _MoaAppState extends State<MoaApp> {
       ),
       child: child!,
     ),
-    home: !loaded
-        ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-        : api.token == null
-        ? LoginPage(api: api, onDone: () => setState(() {}))
-        : HomeShell(
-            key: ValueKey(api.token),
-            api: api,
-            onLogout: () => setState(() {}),
-          ),
+    home: switch (stage) {
+      _Stage.loading => const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
+      ),
+      _Stage.login => LoginPage(api: api, onDone: route),
+      _Stage.verify => VerifyPage(api: api, onDone: route),
+      _Stage.name => NamePage(api: api, onDone: route),
+      _Stage.home => HomeShell(
+        key: ValueKey(api.user),
+        api: api,
+        onLogout: route,
+      ),
+    },
   );
 }
+
+enum _Stage { loading, login, verify, name, home }

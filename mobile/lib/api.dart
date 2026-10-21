@@ -1,16 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 class ApiException implements Exception {
-  ApiException(this.message, this.status);
+  ApiException(this.message, this.status, [this.code]);
   final String message;
 
   /// HTTP 상태 코드. 서버에 닿지 못했으면 0.
   final int status;
+
+  /// 서버가 붙여 주는 까닭(`no-profile`, `verify-email`, `reauth`).
+  final String? code;
   @override
   String toString() => message;
 }
@@ -19,16 +23,32 @@ class Api {
   final storage = const FlutterSecureStorage();
   String base = const String.fromEnvironment(
     'MOACAM_SERVER',
-    defaultValue: 'http://127.0.0.1:8080',
+    defaultValue: 'https://moacam.knj990327.workers.dev',
   );
-  String? token;
 
-  /// 서버가 로그인을 더 인정하지 않을 때 불린다. 저장된 로그인은 이미 지워진 상태다.
+  /// 로그인한 사람의 Firebase uid. 없으면 로그아웃 상태.
+  String? user;
+
+  /// 가입한 이메일의 인증 링크를 눌렀는지.
+  bool verified = false;
+
+  /// 서버가 로그인을 더 인정하지 않을 때 불린다. 이 기기의 로그인은 이미 지워진 상태다.
   void Function()? onSessionExpired;
+
+  // 로그인은 Firebase가 맡는다. 시험에서는 아래 메서드들을 바꿔 끼워 Firebase 없이 돈다.
+  FirebaseAuth get _auth => FirebaseAuth.instance;
+  void _sync() {
+    user = _auth.currentUser?.uid;
+    verified = _auth.currentUser?.emailVerified ?? false;
+  }
+
   Future<void> load() async {
     base = await storage.read(key: 'server') ?? base;
-    token = await storage.read(key: 'session');
+    _sync();
   }
+
+  /// 서버에 붙일 로그인 토큰. Firebase가 만료 전에 알아서 새로 받는다.
+  Future<String?> idToken() async => _auth.currentUser?.getIdToken();
 
   Future<void> setBase(String value) async {
     final uri = Uri.tryParse(value.trim());
@@ -46,11 +66,7 @@ class Api {
       throw Exception('배포용 앱은 HTTPS 주소가 필요해요.');
     }
     final next = '${uri.scheme}://${uri.authority}';
-    if (next != base) {
-      token = null;
-      await storage.delete(key: 'session');
-      await storage.delete(key: 'device');
-    }
+    if (next != base) await storage.delete(key: 'device');
     base = next;
     await storage.write(key: 'server', value: base);
   }
@@ -63,11 +79,17 @@ class Api {
     String? claim,
   }) async {
     final req = http.Request(method, Uri.parse('$base/api$path'));
+    final userCall = device == null && claim == null;
+    final String? auth;
+    try {
+      auth = device ?? (userCall ? await idToken() : null);
+    } on FirebaseAuthException catch (e) {
+      throw ApiException(authText(e), 0);
+    }
     req.headers.addAll({
       'Content-Type': 'application/json',
       'X-MoaCam': '1',
-      if (device ?? token case final String auth)
-        'Authorization': 'Bearer $auth',
+      'Authorization': ?(auth == null ? null : 'Bearer $auth'),
       'X-Pair-Claim': ?claim,
     });
     if (body != null) req.body = jsonEncode(body);
@@ -89,13 +111,8 @@ class Api {
     }
     final status = response.statusCode;
     if (status >= 400) {
-      final userCall = device == null && claim == null;
-      if (status == 401 &&
-          userCall &&
-          token != null &&
-          !path.startsWith('/auth/')) {
-        token = null;
-        await storage.delete(key: 'session');
+      if (status == 401 && userCall && user != null) {
+        await signOut();
         onSessionExpired?.call();
       }
       throw ApiException(
@@ -107,44 +124,110 @@ class Api {
             ? '서버가 응답하지 않아요. 잠시 후 다시 시도해 주세요.'
             : '요청을 처리하지 못했어요.',
         status,
+        data is Map && data['code'] is String ? data['code'] : null,
       );
     }
     return data;
   }
 
-  Future<void> authenticate(String email, String password, String? name) async {
-    final response = await call(
-      name == null ? '/auth/login' : '/auth/register',
-      method: 'POST',
-      body: {'email': email, 'password': password, 'name': ?name},
-    );
-    token = response['token'];
-    await storage.write(key: 'session', value: token);
+  Future<void> signIn(String email, String password) async {
+    await _auth.signInWithEmailAndPassword(email: email, password: password);
+    _sync();
   }
 
-  Future<void> logout() async {
+  /// 계정을 만들고 인증 메일을 보낸다. 이름은 인증을 마친 뒤 집을 만들 때 쓴다.
+  Future<void> register(String email, String password, String name) async {
+    await storage.write(key: 'pendingName', value: name);
+    final made = await _auth.createUserWithEmailAndPassword(
+      email: email,
+      password: password,
+    );
+    await made.user?.sendEmailVerification();
+    _sync();
+  }
+
+  Future<void> sendPasswordReset(String email) =>
+      _auth.sendPasswordResetEmail(email: email);
+
+  Future<void> resendVerification() async =>
+      _auth.currentUser?.sendEmailVerification();
+
+  /// 메일의 인증 링크를 눌렀는지 Firebase에 다시 묻는다.
+  Future<bool> checkVerified() async {
+    await _auth.currentUser?.reload();
+    _sync();
+    if (verified) await _auth.currentUser?.getIdToken(true);
+    return verified;
+  }
+
+  /// 서버에 내 집이 있는지 보고, 없으면 가입할 때 적은 이름으로 만든다.
+  /// 이름을 몰라서 만들지 못하면 false.
+  Future<bool> ensureProfile([String? name]) async {
     try {
-      await call('/auth/logout', method: 'POST', body: {});
-    } on ApiException {
-      // 서버에 닿지 못해도 이 기기에서는 로그아웃한다.
+      await call('/me');
+      return true;
+    } on ApiException catch (e) {
+      if (e.code != 'no-profile') rethrow;
+    }
+    final chosen = name ?? await storage.read(key: 'pendingName');
+    if (chosen == null || chosen.trim().isEmpty) return false;
+    await call('/account', method: 'POST', body: {'name': chosen.trim()});
+    await storage.delete(key: 'pendingName');
+    return true;
+  }
+
+  Future<void> logout() => signOut();
+
+  Future<void> signOut() async {
+    try {
+      await _auth.signOut();
     } finally {
-      token = null;
-      await storage.delete(key: 'session');
+      user = null;
+      verified = false;
     }
   }
 
-  /// 계정과 내 집, 카메라 등록을 서버에서 지운다. 지워지면 이 기기의 로그인과 카메라 등록도 지운다.
+  /// 비밀번호를 다시 확인한 뒤 계정과 내 집, 카메라 등록을 서버에서 지우고 Firebase 계정도 지운다.
+  /// 지워지면 이 기기의 카메라 등록도 지운다.
   Future<void> deleteAccount(String password) async {
-    await call('/account/delete', method: 'POST', body: {'password': password});
-    token = null;
-    await storage.delete(key: 'session');
+    final account = _auth.currentUser;
+    if (account?.email == null) throw Exception('다시 로그인한 뒤 시도해 주세요.');
+    await account!.reauthenticateWithCredential(
+      EmailAuthProvider.credential(email: account.email!, password: password),
+    );
+    await account.getIdToken(true);
+    await call('/account/delete', method: 'POST', body: {});
+    await account.delete();
+    user = null;
+    verified = false;
     await storage.delete(key: 'device');
   }
 }
 
+/// Firebase 로그인 오류를 화면에 보일 말로 바꾼다.
+String authText(FirebaseAuthException e) => switch (e.code) {
+  'invalid-credential' ||
+  'wrong-password' ||
+  'user-not-found' ||
+  'INVALID_LOGIN_CREDENTIALS' => '이메일 또는 비밀번호를 확인해 주세요.',
+  'email-already-in-use' => '이미 등록된 이메일이에요. 로그인해 주세요.',
+  'invalid-email' => '이메일 형식을 확인해 주세요.',
+  'weak-password' => '비밀번호를 더 길게 만들어 주세요.',
+  'too-many-requests' => '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
+  'network-request-failed' => '인터넷 연결을 확인해 주세요.',
+  'requires-recent-login' => '보안을 위해 비밀번호를 한 번 더 입력해 주세요.',
+  _ => '로그인 요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.',
+};
+
 String errorText(Object error) {
   if (error is String) return error;
   if (error is ApiException) return error.message;
+  if (error is FirebaseAuthException) {
+    // 계정 삭제에서 비밀번호가 틀린 경우도 여기로 온다.
+    return error.code == 'wrong-password' || error.code == 'invalid-credential'
+        ? '비밀번호가 맞지 않아요.'
+        : authText(error);
+  }
   if (error is PlatformException) {
     return error.message ?? '기기에서 요청을 처리하지 못했어요.';
   }

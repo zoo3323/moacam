@@ -15,7 +15,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
   "vars": {
     // Firebase 프로젝트와 workers.dev 주소가 정해지면 채운다.
-    "FIREBASE_PROJECT_ID": "",
-    "PUBLIC_URL": ""
+    "FIREBASE_PROJECT_ID": "moacam-45a47",
+    "PUBLIC_URL": "https://moacam.knj990327.workers.dev"
   }
 }

@@ -23,6 +23,7 @@ class RtcLink {
   bool cameraMode = false;
   int generation = 0;
   Timer? heartbeat;
+  Timer? pinger;
   Timer? retry;
   int viewerCount = 0;
   Future<void> incoming = Future.value();
@@ -75,7 +76,8 @@ class RtcLink {
       running = true;
       onStream?.call(stream);
       await connect();
-      heartbeat = Timer.periodic(const Duration(seconds: 10), (_) => report());
+      // 상태는 1분마다 보낸다. 연결 유지는 아래 'ping'이 맡는다(서버를 깨우지 않아 무료 한도를 아낀다).
+      heartbeat = Timer.periodic(const Duration(minutes: 1), (_) => report());
       platform.setMethodCallHandler((call) async {
         if (call.method == 'captureStopped') {
           await stop();
@@ -131,8 +133,13 @@ class RtcLink {
         return;
       }
       socket = opened;
+      pinger?.cancel();
+      pinger = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (opened.readyState == WebSocket.open) opened.add('ping');
+      });
       opened.listen(
         (raw) {
+          if (raw == 'pong') return;
           incoming = incoming
               .then((_) async {
                 if (current == generation && running) {
@@ -162,6 +169,7 @@ class RtcLink {
 
   void disconnected(int current) {
     if (current != generation) return;
+    pinger?.cancel();
     socket = null;
     for (final peer in peers.values) {
       peer.close();
@@ -373,6 +381,7 @@ class RtcLink {
     retry?.cancel();
     retry = null;
     heartbeat?.cancel();
+    pinger?.cancel();
     heartbeat = null;
     for (final peer in peers.values) {
       await peer.close();

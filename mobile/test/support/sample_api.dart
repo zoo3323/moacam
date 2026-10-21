@@ -15,6 +15,14 @@ class SampleApi extends Api {
 
   /// 받은 요청을 `POST /cameras` 꼴로 적어 둔다.
   final requests = <String>[];
+
+  // Firebase 없이 로그아웃한다.
+  @override
+  Future<void> signOut() async {
+    user = null;
+    verified = false;
+  }
+
   @override
   Future<dynamic> call(
     String path, {

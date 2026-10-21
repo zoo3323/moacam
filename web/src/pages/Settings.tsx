@@ -1,5 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { api } from '../api';
+import { EmailAuthProvider, deleteUser, reauthenticateWithCredential } from 'firebase/auth';
+import { api, ApiError } from '../api';
+import { auth, authMessage } from '../firebase';
 import type { Me } from '../App';
 import { roleName } from '../model';
 import { Button, ErrorText, Field, KV } from '../ui';
@@ -26,10 +28,16 @@ export function Settings({
     setBusy(true);
     setError('');
     try {
-      await api('/account/delete', 'POST', { password });
+      // 비밀번호를 다시 확인해 새로 로그인한 토큰을 받고, 서버의 집·카메라·기록을 지운 뒤 Firebase 계정을 지운다.
+      const user = auth.currentUser;
+      if (!user?.email) throw new Error('다시 로그인한 뒤 시도해 주세요.');
+      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+      await user.getIdToken(true);
+      await api('/account/delete', 'POST', {});
+      await deleteUser(user);
       onDeleted();
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof ApiError ? err.message : authMessage(err));
       setBusy(false);
     }
   }
