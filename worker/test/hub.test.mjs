@@ -350,3 +350,15 @@ test('a person in two homes switches between them; role changes and removal reac
     assert.equal(me.home.id, own); assert.deepEqual(me.homes.map(h => h.id), [own]);
   } finally { await f.close(); }
 });
+
+test('history older than 90 days is dropped when new history is written', async () => {
+  let clock = Date.now();
+  const f = await fixture({ now: () => clock }); try {
+    const owner = await f.register('owner@example.com');
+    await f.paired(owner, '거실');
+    clock += 91 * 86400000;
+    assert.equal((await f.api('/cameras', 'POST', { name: '부엌', kind: 'web' }, owner)).status, 201);
+    const events = (await f.api('/audit', 'GET', null, owner)).body;
+    assert.deepEqual(events.map(e => e.detail), ['부엌']);
+  } finally { await f.close(); }
+});

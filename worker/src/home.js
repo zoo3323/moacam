@@ -56,7 +56,12 @@ export function createHome(options) {
   const get = (sql, ...args) => db.all(sql, ...args)[0];
   const run = (sql, ...args) => db.run(sql, ...args);
   const transaction = fn => db.transaction(fn);
-  const audit = (home, actor, event, detail = '') => run('INSERT INTO audit(home_id,actor,actor_name,event,detail,time) VALUES(?,?,(SELECT name FROM members WHERE home_id=? AND user_id=?),?,?,?)', home, actor, home, actor, event, detail, now());
+  // 기록은 90일만 둔다(개인정보처리방침에 적은 보관 기간). 새 기록을 적을 때 오래된 것을 지운다.
+  const auditDays = 90;
+  function audit(home, actor, event, detail = '') {
+    run('DELETE FROM audit WHERE home_id=? AND time<?', home, now() - auditDays * 86400000);
+    run('INSERT INTO audit(home_id,actor,actor_name,event,detail,time) VALUES(?,?,(SELECT name FROM members WHERE home_id=? AND user_id=?),?,?,?)', home, actor, home, actor, event, detail, now());
+  }
   const tell = async (userId, homeId, role) => { try { await notify(userId, homeId, role); } catch (error) { console.error('notify failed:', error?.message); } };
 
   function context(call) {
