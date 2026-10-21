@@ -47,6 +47,13 @@ android {
             signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
+    // 스토어용 번들(AAB)은 개발용 키로 만들지 않는다. 업로드 키 없이 bundleRelease 를 돌리면 멈춘다.
+    if (gradle.startParameter.taskNames.any { it.contains("bundleRelease", ignoreCase = true) }) {
+        check(!uploadStore.isNullOrBlank() && file(uploadStore).isFile &&
+            !System.getenv("MOACAM_KEYSTORE_PASSWORD").isNullOrBlank()) {
+            "AAB 는 업로드 키로만 만든다: MOACAM_KEYSTORE_PATH, MOACAM_KEYSTORE_PASSWORD, MOACAM_KEY_ALIAS 를 넘긴다."
+        }
+    }
 }
 
 kotlin {
