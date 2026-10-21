@@ -73,7 +73,12 @@ class _HomeShellState extends State<HomeShell> {
         (
           label: '우리 집',
           icon: Icons.home_outlined,
-          page: SettingsTab(api: widget.api, store: store, onLeave: leave),
+          page: SettingsTab(
+            api: widget.api,
+            store: store,
+            onLeave: leave,
+            onDeleted: widget.onLogout,
+          ),
         ),
       ];
       if (tab >= tabs.length) tab = 0;
@@ -177,7 +182,10 @@ class _Tabs extends StatelessWidget {
           children: [
             const SizedBox(height: 12),
             for (var i = 0; i < labels.length; i++)
-              SizedBox(height: 72, width: 84, child: item(i)),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 72, minWidth: 84),
+                child: item(i),
+              ),
           ],
         ),
       );

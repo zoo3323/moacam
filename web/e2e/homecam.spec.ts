@@ -73,3 +73,18 @@ test('reload while waiting for approval keeps waiting; a stopped camera lets the
   await expect(viewer.getByRole('button',{name:'시청 시작'})).toBeVisible();
   await owner.close();
 });
+test('account deletion asks for the password, then signs out and the account no longer exists',async({page})=>{
+  await page.setViewportSize({width:390,height:844});await page.goto('/');await page.getByRole('button',{name:'처음이에요 · 계정 만들기'}).click();
+  await page.getByLabel('이름',{exact:true}).fill('삭제 테스트');await page.getByLabel('이메일',{exact:true}).fill('delete-test@example.com');await page.getByLabel('비밀번호',{exact:true}).fill('moacam-test-1234');
+  await page.getByRole('button',{name:'계정 만들기',exact:true}).click();await expect(page.getByRole('heading',{name:'우리 집 카메라'})).toBeVisible();
+  await page.getByRole('button',{name:'우리 집',exact:true}).click();
+  const section=page.getByRole('region',{name:'계정 삭제'});await section.getByRole('button',{name:'계정 삭제'}).click();
+  await section.getByLabel('비밀번호').fill('wrong-password-1234');await section.getByRole('button',{name:'계정 삭제'}).click();
+  await expect(section.getByRole('alert')).toHaveText('비밀번호가 맞지 않아요.');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.screenshot({path:'.impeccable/review/mobile-account-delete.png',fullPage:true});
+  await section.getByLabel('비밀번호').fill('moacam-test-1234');await section.getByRole('button',{name:'계정 삭제'}).click();
+  await expect(page.getByRole('heading',{name:'다시 만나서 반가워요'})).toBeVisible();
+  await page.getByLabel('이메일',{exact:true}).fill('delete-test@example.com');await page.getByLabel('비밀번호',{exact:true}).fill('moacam-test-1234');
+  await page.getByRole('button',{name:'로그인',exact:true}).click();await expect(page.getByRole('alert')).toHaveText('이메일 또는 비밀번호를 확인해 주세요.');
+});

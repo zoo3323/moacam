@@ -35,17 +35,18 @@ class _WatchPageState extends State<WatchPage> {
   RTCVideoRenderer? renderer;
   late Camera? camera = widget.store.camera(widget.cameraId);
   bool gone = false;
+  bool asking = false;
   String state = '';
   int tab = 0;
 
   @override
   void initState() {
     super.initState();
-    link.onStream = (stream) {
-      renderer?.srcObject = stream;
-      if (mounted) setState(() {});
-    };
+    link.onStream = (stream) => unawaited(_attach(stream));
+    link.onStillWatching = (seconds) => unawaited(_askContinue(seconds));
     link.onState = (value) {
+      // 답을 기다리는 동안 시청이 끝났으면 물음을 닫는다.
+      if (asking && !link.running && mounted) Navigator.of(context).pop();
       // 보는 동안에는 화면이 꺼지지 않게 한다.
       unawaited(WakelockPlus.toggle(enable: link.running));
       if (mounted) setState(() => state = value);
@@ -71,11 +72,26 @@ class _WatchPageState extends State<WatchPage> {
   void dispose() {
     widget.store.removeListener(_sync);
     link.onStream = null;
+    link.onStillWatching = null;
     link.onState = null;
     unawaited(link.stop());
     unawaited(WakelockPlus.disable());
     renderer?.dispose();
     super.dispose();
+  }
+
+  /// 받은 영상을 표시기에 붙인다. 스트림 이름으로만 붙이면 영상 라이브러리가 그 스트림을
+  /// 등록하기 전에 불려 '실시간'인데 화면이 비는 일이 생겨서, 영상 트랙을 직접 지정한다.
+  Future<void> _attach(MediaStream? stream) async {
+    try {
+      await renderer?.setSrcObject(
+        stream: stream,
+        trackId: stream == null ? null : link.videoTrackId,
+      );
+    } catch (_) {
+      // 화면을 닫는 중이면 표시기가 이미 정리돼 있다.
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> start() async {
@@ -91,6 +107,36 @@ class _WatchPageState extends State<WatchPage> {
       await link.watch(widget.cameraId);
     } catch (e) {
       if (mounted) notice(context, e);
+    }
+  }
+
+  /// 오래 켜 둔 시청에 계속 볼지 묻는다. 답이 없으면 서버가 시청을 끝낸다.
+  Future<void> _askContinue(int seconds) async {
+    if (asking || !mounted) return;
+    asking = true;
+    final keep = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('계속 볼까요?'),
+        content: Text('답이 없으면 $seconds초 뒤에 시청을 끝내요.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('시청 종료'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('계속 보기'),
+          ),
+        ],
+      ),
+    );
+    asking = false;
+    if (!mounted || keep == null) return;
+    if (keep) {
+      link.keepWatching();
+    } else {
+      await stop();
     }
   }
 

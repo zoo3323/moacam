@@ -1,5 +1,18 @@
 import {api,socketUrl} from './api';
 import type {Permissions} from './api';
+/** 영상이 중계 서버를 거쳐 갈 때만 화질을 낮춘다(720p → 480p, 0.7Mbps). 직접 연결은 그대로 둔다. */
+async function capRelay(peer:RTCPeerConnection){
+  try{
+    const stats=await peer.getStats();let relay=false;
+    stats.forEach(r=>{if(r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded'){if(stats.get(r.localCandidateId)?.candidateType==='relay'||stats.get(r.remoteCandidateId)?.candidateType==='relay')relay=true;}});
+    if(!relay)return;
+    for(const sender of peer.getSenders()){
+      if(sender.track?.kind!=='video')continue;
+      const p=sender.getParameters();if(!p.encodings?.length)continue;
+      p.encodings[0].maxBitrate=700_000;p.encodings[0].scaleResolutionDownBy=1.5;await sender.setParameters(p);
+    }
+  }catch{/* 화질을 낮추지 못해도 영상은 그대로 간다 */}
+}
 export class Capture {
   socket:WebSocket|null=null; stream:MediaStream|null=null; peers=new Map<string,RTCPeerConnection>(); candidates=new Map<string,RTCIceCandidateInit[]>();
   running=false; timer:ReturnType<typeof setInterval>|null=null; retry:ReturnType<typeof setTimeout>|null=null; wake:WakeLockSentinel|null=null;
@@ -29,7 +42,7 @@ export class Capture {
       const permissions=message.permissions as Permissions;
       for(const track of this.stream?.getTracks()||[])if((track.kind==='video'&&permissions.video)||(track.kind==='audio'&&permissions.audio))peer.addTrack(track,this.stream!);
       peer.onicecandidate=event=>{if(event.candidate)this.send({type:'signal',viewerId:message.viewerId,candidate:event.candidate.toJSON()});};
-      peer.onconnectionstatechange=()=>{if(['failed','closed'].includes(peer.connectionState))this.endPeer(message.viewerId);};
+      peer.onconnectionstatechange=()=>{if(['failed','closed'].includes(peer.connectionState))this.endPeer(message.viewerId);else if(peer.connectionState==='connected')void capRelay(peer);};
       await peer.setLocalDescription(await peer.createOffer());this.send({type:'signal',viewerId:message.viewerId,description:peer.localDescription?.toJSON()});this.onChange();
     }else if(message.type==='signal'){
       const peer=this.peers.get(message.viewerId);if(!peer)return;
@@ -52,12 +65,15 @@ export class Capture {
 export class Viewer {
   socket:WebSocket|null=null;peer:RTCPeerConnection|null=null;stream:MediaStream|null=null;id='';candidates:RTCIceCandidateInit[]=[];config:RTCConfiguration={};
   onStream:(stream:MediaStream|null)=>void=()=>{};onState:(state:string)=>void=()=>{};onEnd:()=>void=()=>{};
+  /** 오래 켜 두면 서버가 계속 볼지 묻는다. 남은 초를 주고, 물음이 끝나면 null. */
+  onAsk:(seconds:number|null)=>void=()=>{};
+  keep(){this.socket?.send(JSON.stringify({type:'continue'}));this.onAsk(null);}
   async start(cameraId:string){
     await this.stop();this.onState('연결 중');const ticket=await api('/rtc/ticket','POST',{});this.config={iceServers:ticket.iceServers};
     const socket=new WebSocket(socketUrl(ticket.ticket));this.socket=socket;
     socket.onopen=()=>socket.send(JSON.stringify({type:'watch',cameraId}));
     socket.onmessage=event=>{void this.message(JSON.parse(event.data)).catch(e=>{this.onState(e.message);this.peer?.close();});};
-    socket.onclose=()=>{this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState('연결이 끊겼어요. 다시 연결해 주세요.');this.onEnd();};
+    socket.onclose=()=>{this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState('연결이 끊겼어요. 다시 연결해 주세요.');this.onAsk(null);this.onEnd();};
   }
   async message(message:any){
     if(message.type==='watching'){this.id=message.viewerId;this.peer=new RTCPeerConnection(this.config);this.stream=new MediaStream();
@@ -67,7 +83,8 @@ export class Viewer {
     } else if(message.type==='signal'&&this.peer){
       if(message.description){await this.peer.setRemoteDescription(message.description);for(const c of this.candidates)await this.peer.addIceCandidate(c);this.candidates=[];await this.peer.setLocalDescription(await this.peer.createAnswer());this.socket?.send(JSON.stringify({type:'signal',viewerId:this.id,description:this.peer.localDescription?.toJSON()}));}
       if(message.candidate){if(this.peer.remoteDescription)await this.peer.addIceCandidate(message.candidate);else this.candidates.push(message.candidate);}
-    }else if(message.type==='error'||message.type==='ended'){this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState(message.message||message.reason);this.onEnd();}
+    }else if(message.type==='still-watching'){this.onAsk(message.seconds);
+    }else if(message.type==='error'||message.type==='ended'){this.onAsk(null);this.peer?.close();for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.onStream(null);this.onState(message.message||message.reason);this.onEnd();}
   }
-  async stop(){if(this.socket)this.socket.onclose=null;this.socket?.close();this.socket=null;this.peer?.close();this.peer=null;for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.candidates=[];this.onStream(null);}
+  async stop(){this.onAsk(null);if(this.socket)this.socket.onclose=null;this.socket?.close();this.socket=null;this.peer?.close();this.peer=null;for(const t of this.stream?.getTracks()||[])t.stop();this.stream=null;this.candidates=[];this.onStream(null);}
 }

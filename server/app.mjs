@@ -32,6 +32,13 @@ export function createApplication(options = {}) {
   const production = options.production ?? process.env.NODE_ENV === 'production';
   if (production && !publicUrl.startsWith('https://')) throw new Error('Production requires an HTTPS PUBLIC_URL');
   const liveWindow = options.liveWindowMs ?? 35000, sweep = options.sweepMs ?? 15000;
+  // 사용량 한도. 서버 한 대를 여러 집이 함께 쓰므로 한 집이 독차지하지 못하게 한다. 환경 변수로 바꿀 수 있다.
+  const limit = (key, env, fallback) => options.limits?.[key] ?? (Number(process.env[env]) || fallback);
+  const limits = {
+    cameras: limit('cameras', 'MAX_CAMERAS_PER_HOME', 4), members: limit('members', 'MAX_MEMBERS_PER_HOME', 6),
+    viewersPerCamera: limit('viewersPerCamera', 'MAX_VIEWERS_PER_CAMERA', 3), viewersPerHome: limit('viewersPerHome', 'MAX_VIEWERS_PER_HOME', 5),
+    watchMs: limit('watchMs', 'WATCH_CHECK_MS', 30 * 60000), answerMs: limit('answerMs', 'WATCH_ANSWER_MS', 60000),
+  };
   const path = options.databasePath || process.env.DATABASE_PATH || './data/moacam.sqlite';
   if (path !== ':memory:') mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path);
@@ -159,6 +166,29 @@ export function createApplication(options = {}) {
     disconnectUser(user.id, '로그아웃되어 시청을 종료했어요.', user.session_hash);
     res.clearCookie('moacam_session', { path: '/' }).json({ ok: true });
   }));
+  // 계정 삭제: 내 집과 그 카메라·기기 등록·기록, 다른 집의 내 구성원 정보, 모든 로그인을 지운다.
+  app.post('/api/account/delete', authLimiter, route(async (req, res) => {
+    const user = userFrom(req); const { password } = z.object({ password: z.string().min(1).max(128) }).parse(req.body);
+    const [salt, digest] = user.password.split(':');
+    if (!timingSafeEqual(await derive(password, salt, 64), Buffer.from(digest, 'hex'))) throw fail(403, '비밀번호가 맞지 않아요.');
+    const owned = all("SELECT home_id FROM members WHERE user_id=? AND role='owner'", user.id).map(row => row.home_id);
+    const cameras = owned.flatMap(home => all('SELECT id FROM cameras WHERE home_id=?', home).map(row => row.id));
+    const others = owned.flatMap(home => all('SELECT user_id FROM members WHERE home_id=? AND user_id<>?', home, user.id).map(row => row.user_id));
+    transaction(() => {
+      for (const id of cameras) { run('DELETE FROM devices WHERE camera_id=?', id); run('DELETE FROM pairings WHERE camera_id=?', id); run('DELETE FROM grants WHERE camera_id=?', id); }
+      for (const home of owned) for (const table of ['cameras', 'members', 'grants', 'invites', 'audit']) run(`DELETE FROM ${table} WHERE home_id=?`, home);
+      for (const home of owned) run('DELETE FROM homes WHERE id=?', home);
+      // 다른 집에 남는 기록에서 이 사람이 한 일과 이 사람의 이름·이메일이 적힌 줄을 지운다.
+      run("DELETE FROM audit WHERE actor=? OR detail IN (?,?) OR (event LIKE 'member.%' AND detail=? AND home_id IN (SELECT home_id FROM members WHERE user_id=?))", user.id, user.id, user.email, user.name, user.id);
+      run('DELETE FROM members WHERE user_id=?', user.id); run('DELETE FROM grants WHERE user_id=?', user.id);
+      run('DELETE FROM invites WHERE created_by=? OR email=?', user.id, user.email);
+      run('DELETE FROM sessions WHERE user_id=?', user.id); run('DELETE FROM users WHERE id=?', user.id);
+    });
+    disconnectUser(user.id, '계정이 삭제되어 시청을 종료했어요.');
+    for (const id of cameras) disconnectCamera(id, '계정이 삭제되어 카메라 연결을 해제했어요.');
+    for (const id of others) disconnectUser(id, '집이 삭제되어 시청을 종료했어요.');
+    res.clearCookie('moacam_session', { path: '/' }).json({ ok: true });
+  }));
   app.get('/api/me', route((req, res) => {
     const ctx = context(req);
     res.json({ user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name }, role: ctx.role,
@@ -184,7 +214,7 @@ export function createApplication(options = {}) {
   app.post('/api/cameras', route((req, res) => {
     const ctx = managerial(context(req));
     const { name, kind } = z.object({ name: z.string().trim().min(1).max(40), kind: z.enum(['web', 'android']) }).parse(req.body);
-    if (get('SELECT count(*) AS n FROM cameras WHERE home_id=?', ctx.homeId).n >= 20) throw fail(409, 'MVP에서는 카메라를 20대까지 등록할 수 있어요.');
+    if (get('SELECT count(*) AS n FROM cameras WHERE home_id=?', ctx.homeId).n >= limits.cameras) throw fail(409, `카메라는 집 하나에 ${limits.cameras}대까지 등록할 수 있어요.`);
     const id = randomUUID(); run('INSERT INTO cameras(id,home_id,name,kind) VALUES(?,?,?,?)', id, ctx.homeId, name, kind);
     const pairing = createPairing(id); audit(ctx.homeId, ctx.user.id, 'camera.created', name);
     res.status(201).json({ cameraId: id, ...pairing });
@@ -258,6 +288,8 @@ export function createApplication(options = {}) {
     const input = z.object({ email: z.string().email().transform(v => v.toLowerCase()), role: z.enum(['admin', 'family']), grants: grantsSchema, hours: z.number().int().min(1).max(168).default(24) }).parse(req.body);
     if (input.role === 'admin' && ctx.role !== 'owner') throw fail(403, '집 소유자만 관리자를 초대할 수 있어요.');
     validateGrants(ctx, input.grants);
+    const people = get('SELECT count(*) AS n FROM members WHERE home_id=?', ctx.homeId).n + get('SELECT count(*) AS n FROM invites WHERE home_id=? AND expires>?', ctx.homeId, now()).n;
+    if (people >= limits.members) throw fail(409, `가족은 집 하나에 ${limits.members}명까지 함께할 수 있어요. 보낸 초대도 포함해요.`);
     const token = secret(), expires = now() + input.hours * 3600000;
     run('INSERT INTO invites VALUES(?,?,?,?,?,?,?)', hash(token), ctx.homeId, input.email, input.role, JSON.stringify(input.grants), expires, ctx.user.id);
     audit(ctx.homeId, ctx.user.id, 'member.invited', input.email);
@@ -271,6 +303,7 @@ export function createApplication(options = {}) {
     const inviter = get('SELECT role FROM members WHERE home_id=? AND user_id=?', invite.home_id, invite.created_by);
     if (!inviter || !['owner', 'admin'].includes(inviter.role) || (invite.role === 'admin' && inviter.role !== 'owner')) throw fail(410, '초대가 취소됐어요.');
     if (get('SELECT 1 FROM members WHERE home_id=? AND user_id=?', invite.home_id, user.id)) throw fail(409, '이미 이 집의 구성원이에요.');
+    if (get('SELECT count(*) AS n FROM members WHERE home_id=?', invite.home_id).n >= limits.members) throw fail(409, `이 집은 가족이 ${limits.members}명으로 가득 찼어요.`);
     const grants = JSON.parse(invite.grants).filter(g => get('SELECT 1 FROM cameras WHERE id=? AND home_id=?', g.cameraId, invite.home_id));
     transaction(() => { run('INSERT INTO members VALUES(?,?,?)', invite.home_id, user.id, invite.role); writeGrants(invite.home_id, user.id, grants); run('UPDATE users SET home_id=? WHERE id=?', invite.home_id, user.id); run('DELETE FROM invites WHERE token=?', hash(token)); });
     audit(invite.home_id, user.id, 'member.joined', user.name); res.json({ ok: true });
@@ -370,9 +403,13 @@ export function createApplication(options = {}) {
             if (!permissions || (!permissions.video && !permissions.audio)) throw fail(403, '이 카메라를 볼 권한이 없어요.');
             const source = sources.get(camera.id);
             if (!source || now() - camera.last_seen > liveWindow || !JSON.parse(camera.status).capturing) throw fail(409, '카메라가 촬영 중이 아니에요.');
-            if ([...watches.values()].filter(w => w.cameraId === camera.id).length >= 4) throw fail(409, '동시 시청은 카메라당 4명까지 가능해요.');
-            const id = randomUUID(); watches.set(id, { socket, source, cameraId: camera.id, userId: identity.userId, sessionHash: identity.sessionHash, homeId: identity.homeId, permissions });
+            if ([...watches.values()].filter(w => w.cameraId === camera.id).length >= limits.viewersPerCamera) throw fail(409, `지금 ${limits.viewersPerCamera}명이 이 카메라를 보고 있어요. 한 명이 나가면 볼 수 있어요.`);
+            if ([...watches.values()].filter(w => w.homeId === identity.homeId).length >= limits.viewersPerHome) throw fail(409, `우리 집 카메라를 지금 ${limits.viewersPerHome}명이 보고 있어요. 한 명이 나가면 볼 수 있어요.`);
+            const id = randomUUID(); watches.set(id, { socket, source, cameraId: camera.id, userId: identity.userId, sessionHash: identity.sessionHash, homeId: identity.homeId, permissions, checkAt: now() + limits.watchMs, asked: false });
             send(socket, { type: 'watching', viewerId: id, permissions }); send(source.socket, { type: 'watch', viewerId: id, permissions }); audit(camera.home_id, identity.userId, 'camera.viewed', camera.name);
+          } else if (message.type === 'continue') {
+            // "계속 볼까요?"에 답했다: 다음 확인까지 다시 센다.
+            for (const watch of watches.values()) if (watch.socket === socket) { watch.checkAt = now() + limits.watchMs; watch.asked = false; }
           } else if (message.type === 'unwatch') {
             for (const [id, watch] of watches) if (watch.socket === socket) endWatch(id);
           } else if (message.type === 'signal') {
@@ -399,6 +436,14 @@ export function createApplication(options = {}) {
     if (!input.description && !input.candidate) throw fail(400, '영상 연결 정보가 없어요.');
     send(target, { type: 'signal', viewerId, ...input });
   }
+  // 오래 켜 둔 시청은 계속 볼지 묻고, 답이 없으면 끝낸다.
+  const watchTimer = setInterval(() => {
+    for (const [id, watch] of watches) {
+      if (now() < watch.checkAt) continue;
+      if (!watch.asked) { watch.asked = true; send(watch.socket, { type: 'still-watching', viewerId: id, seconds: Math.round(limits.answerMs / 1000) }); }
+      else if (now() >= watch.checkAt + limits.answerMs) endWatch(id, '오래 켜 두어 시청을 끝냈어요. 다시 보려면 시청 시작을 눌러 주세요.');
+    }
+  }, Math.max(20, Math.min(1000, limits.answerMs / 4))); watchTimer.unref();
   const timer = setInterval(() => {
     for (const socket of sockets) { if (!socket.alive) socket.terminate(); else { socket.alive = false; socket.ping(); } }
     for (const [key, ticket] of tickets) if (ticket.expires <= now()) tickets.delete(key);
@@ -409,5 +454,5 @@ export function createApplication(options = {}) {
     }
     run('DELETE FROM sessions WHERE expires<?', now()); run('DELETE FROM pairings WHERE expires<?', now()); run('DELETE FROM invites WHERE expires<?', now());
   }, sweep); timer.unref();
-  return { app, server, db, wss, async close() { clearInterval(timer); for (const socket of sockets) socket.terminate(); wss.close(); await new Promise(resolve => server.listening ? server.close(resolve) : resolve()); db.close(); } };
+  return { app, server, db, wss, async close() { clearInterval(timer); clearInterval(watchTimer); for (const socket of sockets) socket.terminate(); wss.close(); await new Promise(resolve => server.listening ? server.close(resolve) : resolve()); db.close(); } };
 }

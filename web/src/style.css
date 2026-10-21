@@ -1542,6 +1542,36 @@ svg {
   margin-top: 24px;
 }
 
+.account-delete {
+  margin-top: 40px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.account-delete h2 {
+  font-size: 15.5px;
+  font-weight: 800;
+}
+
+.account-delete .note {
+  margin-top: 6px;
+}
+
+.account-delete > .btn {
+  margin: 4px 0 0 -2px;
+}
+
+.account-delete form {
+  max-width: 360px;
+  margin-top: 16px;
+}
+
+.account-delete-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
 /* ---------- 로그인 · 가입 ---------- */
 
 .auth {
@@ -2195,4 +2225,18 @@ svg {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* 오래 켜 둔 시청에 묻는 줄: 상자 없이 글과 버튼만. */
+.ask {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ask p {
+  margin: 0;
+  font-size: 15px;
 }

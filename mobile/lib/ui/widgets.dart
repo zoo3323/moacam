@@ -17,7 +17,11 @@ class Wordmark extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('모아캠', style: display(size, height: 1)),
+        Text(
+          '모아캠',
+          textScaler: TextScaler.noScaling,
+          style: display(size, height: 1),
+        ),
         Padding(
           padding: EdgeInsets.only(left: size * 0.06, top: size * 0.04),
           child: LiveDot(size: size * 0.27),
@@ -463,7 +467,8 @@ class TabLine extends StatelessWidget {
     decoration: const BoxDecoration(
       border: Border(bottom: BorderSide(color: MoaColors.line)),
     ),
-    child: Padding(
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: MoaShape.edge - 10),
       child: Row(
         children: [

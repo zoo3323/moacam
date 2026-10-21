@@ -19,3 +19,8 @@ mobile/android/local.properties
 web/tsconfig.tsbuildinfo
 .DS_Store
 __pycache__/
+
+# 서명 키는 저장소에 두지 않는다
+*.jks
+*.keystore
+mobile/android/key.properties

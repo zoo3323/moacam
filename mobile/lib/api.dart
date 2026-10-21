@@ -132,6 +132,14 @@ class Api {
       await storage.delete(key: 'session');
     }
   }
+
+  /// 계정과 내 집, 카메라 등록을 서버에서 지운다. 지워지면 이 기기의 로그인과 카메라 등록도 지운다.
+  Future<void> deleteAccount(String password) async {
+    await call('/account/delete', method: 'POST', body: {'password': password});
+    token = null;
+    await storage.delete(key: 'session');
+    await storage.delete(key: 'device');
+  }
 }
 
 String errorText(Object error) {

@@ -1,9 +1,39 @@
+import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import type { Me } from '../App';
 import { roleName } from '../model';
-import { Button, KV } from '../ui';
+import { Button, ErrorText, Field, KV } from '../ui';
 
-export function Settings({ me, onRefresh, onLogout }: { me: Me; onRefresh: () => Promise<void>; onLogout: () => void }) {
+export function Settings({
+  me,
+  onRefresh,
+  onLogout,
+  onDeleted,
+}: {
+  me: Me;
+  onRefresh: () => Promise<void>;
+  onLogout: () => void;
+  /** 계정이 지워져 로그인도 없어졌을 때 불린다. */
+  onDeleted: () => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function deleteAccount(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/account/delete', 'POST', { password });
+      onDeleted();
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  }
+
   const home =
     me.homes.length > 1 ? (
       <select
@@ -43,6 +73,46 @@ export function Settings({ me, onRefresh, onLogout }: { me: Me; onRefresh: () =>
         />
         <p className="note">카메라 기기의 전원과 인터넷 연결은 유지해야 해요. PC가 절전 상태가 되거나 브라우저가 닫히면 촬영이 중단돼요.</p>
         <Button onClick={onLogout}>로그아웃</Button>
+        <section className="account-delete" id="delete-account" aria-labelledby="delete-account-title">
+          <h2 id="delete-account-title">계정 삭제</h2>
+          <p className="note">
+            계정과 내 집, 등록한 카메라, 가족 초대, 기록이 모두 지워지고 되돌릴 수 없어요. 내 집을 함께 보던 가족도 더는 볼 수 없어요.
+          </p>
+          {deleting ? (
+            <form onSubmit={deleteAccount}>
+              <Field
+                label="비밀번호"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                autoFocus
+              />
+              <ErrorText message={error} />
+              <div className="account-delete-actions">
+                <Button variant="stop" type="submit" disabled={busy}>
+                  계정 삭제
+                </Button>
+                <Button
+                  variant="text"
+                  disabled={busy}
+                  onClick={() => {
+                    setDeleting(false);
+                    setPassword('');
+                    setError('');
+                  }}
+                >
+                  취소
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <Button variant="danger" onClick={() => setDeleting(true)}>
+              계정 삭제
+            </Button>
+          )}
+        </section>
       </div>
     </div>
   );

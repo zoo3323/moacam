@@ -154,4 +154,74 @@ void main() {
     });
     expect(api.requests, contains('PATCH /members/u3'));
   });
+
+  testWidgets('계정 삭제: 비밀번호가 틀리면 그대로 남고, 맞으면 서버에서 지운 뒤 로그인 화면으로 간다', (
+    tester,
+  ) async {
+    final api = _DeletableApi()..token = 'session';
+    var left = false;
+    await show(
+      tester,
+      HomeShell(
+        api: api,
+        onLogout: () => left = true,
+        store: await ready(tester, api),
+      ),
+    );
+    await tester.tap(find.text('우리 집'));
+    await tester.pump();
+    await tester.ensureVisible(find.text('계정 삭제'));
+    await tester.tap(find.text('계정 삭제'));
+    await tester.pump();
+    expect(find.textContaining('되돌릴 수 없어요'), findsOneWidget);
+    final confirm = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(TextButton, '계정 삭제'),
+    );
+    Future<void> send(String password) async {
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        password,
+      );
+      await tester.runAsync(() async {
+        await tester.tap(confirm);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+    }
+
+    await send('wrong-password-1');
+    expect(find.text('비밀번호가 맞지 않아요.'), findsOneWidget);
+    expect(left, isFalse);
+    expect(api.token, 'session');
+
+    await send('right-password-1');
+    expect(left, isTrue);
+    expect(api.token, isNull);
+    expect(api.requests.where((r) => r == 'POST /account/delete').length, 2);
+  });
+}
+
+/// 계정 삭제 요청에 비밀번호가 맞을 때만 응한다.
+class _DeletableApi extends SampleApi {
+  @override
+  Future<dynamic> call(
+    String path, {
+    String method = 'GET',
+    dynamic body,
+    String? device,
+    String? claim,
+  }) async {
+    if (path != '/account/delete') {
+      return super.call(path, method: method, body: body);
+    }
+    requests.add('$method $path');
+    if (body['password'] != 'right-password-1') {
+      throw ApiException('비밀번호가 맞지 않아요.', 403);
+    }
+    return {'ok': true};
+  }
 }

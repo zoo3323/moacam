@@ -7,17 +7,21 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'home.dart';
 
-/// 우리 집: 내 계정, 집 고르기, 초대 수락, 로그아웃.
+/// 우리 집: 내 계정, 집 고르기, 초대 수락, 로그아웃, 계정 삭제.
 class SettingsTab extends StatefulWidget {
   const SettingsTab({
     super.key,
     required this.api,
     required this.store,
     required this.onLeave,
+    required this.onDeleted,
   });
   final Api api;
   final HomeStore store;
   final Future<void> Function() onLeave;
+
+  /// 계정이 지워져 이 기기의 로그인도 없어졌을 때 불린다.
+  final VoidCallback onDeleted;
   @override
   State<SettingsTab> createState() => _SettingsTabState();
 }
@@ -38,6 +42,14 @@ class _SettingsTabState extends State<SettingsTab> {
     } catch (e) {
       if (mounted) notice(context, e);
     }
+  }
+
+  Future<void> deleteAccount() async {
+    final deleted = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DeleteAccountDialog(api: widget.api),
+    );
+    if (deleted == true) widget.onDeleted();
   }
 
   @override
@@ -135,7 +147,99 @@ class _SettingsTabState extends State<SettingsTab> {
             child: const Text('로그아웃'),
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.only(left: MoaShape.edge - 12, top: 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              style: dangerText(),
+              onPressed: deleteAccount,
+              child: const Text('계정 삭제'),
+            ),
+          ),
+        ),
       ],
     );
   }
+}
+
+/// 계정 삭제 확인. 지워지는 것을 알리고 비밀번호로 본인인지 확인한 뒤 지운다.
+class _DeleteAccountDialog extends StatefulWidget {
+  const _DeleteAccountDialog({required this.api});
+  final Api api;
+  @override
+  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  final password = TextEditingController();
+  String error = '';
+  bool busy = false;
+  @override
+  void dispose() {
+    password.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (password.text.isEmpty) {
+      setState(() => error = '비밀번호를 입력해 주세요.');
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await widget.api.deleteAccount(password.text);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        busy = false;
+        error = errorText(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('계정 삭제'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '계정과 내 집, 등록한 카메라, 가족 초대, 기록이 모두 지워지고 되돌릴 수 없어요. '
+            '내 집을 함께 보던 가족도 더는 볼 수 없어요.',
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: password,
+            obscureText: true,
+            autofocus: true,
+            enabled: !busy,
+            decoration: InputDecoration(
+              labelText: '비밀번호',
+              errorText: error.isEmpty ? null : error,
+              errorMaxLines: 3,
+            ),
+            onSubmitted: (_) => submit(),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => Navigator.pop(context, false),
+        child: const Text('취소'),
+      ),
+      TextButton(
+        style: dangerText(),
+        onPressed: busy ? null : submit,
+        child: const Text('계정 삭제'),
+      ),
+    ],
+  );
 }

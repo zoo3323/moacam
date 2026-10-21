@@ -29,11 +29,22 @@ android {
         versionName = flutter.versionName
     }
 
+    // 스토어에 올릴 때 쓰는 업로드 키. 경로와 비밀번호는 빌드할 때 환경 변수로만 받고 소스에 두지 않는다.
+    val uploadStore = System.getenv("MOACAM_KEYSTORE_PATH")
+    signingConfigs {
+        if (!uploadStore.isNullOrBlank()) {
+            create("upload") {
+                storeFile = file(uploadStore)
+                storePassword = System.getenv("MOACAM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MOACAM_KEY_ALIAS") ?: "upload"
+                keyPassword = System.getenv("MOACAM_KEY_PASSWORD") ?: System.getenv("MOACAM_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 업로드 키가 없으면 개발용 키로 서명한다. 그 빌드는 폰에 직접 설치하는 용도이고 스토어에는 올릴 수 없다.
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 }

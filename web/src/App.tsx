@@ -159,7 +159,19 @@ function Home() {
         )}
         {tab === 'family' && <Family cameras={cameras} me={me} />}
         {tab === 'history' && <Audit />}
-        {tab === 'settings' && <Settings me={me} onRefresh={refresh} onLogout={() => void logout()} />}
+        {tab === 'settings' && (
+          <Settings
+            me={me}
+            onRefresh={refresh}
+            onLogout={() => void logout()}
+            onDeleted={() => {
+              setMe(null);
+              setSelected(null);
+              setAdding(false);
+              setTab('cameras');
+            }}
+          />
+        )}
       </main>
     </div>
   );

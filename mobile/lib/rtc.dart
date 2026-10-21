@@ -29,7 +29,16 @@ class RtcLink {
   Map<String, dynamic> power = {};
   void Function()? onChange;
   void Function(MediaStream?)? onStream;
+
+  /// 시청 중 받은 영상 트랙의 id. 화면에 붙일 때 스트림이 아니라 이 트랙을 직접 지정한다.
+  String? videoTrackId;
   void Function(String)? onState;
+
+  /// 오래 켜 두면 서버가 계속 볼지 묻는다(답할 수 있는 초).
+  void Function(int seconds)? onStillWatching;
+
+  /// "계속 볼까요?"에 계속 보겠다고 답한다.
+  void keepWatching() => send({'type': 'continue'});
 
   Future<void> startCamera(
     String credential, {
@@ -163,6 +172,7 @@ class RtcLink {
     if (!cameraMode) {
       stream?.dispose();
       stream = null;
+      videoTrackId = null;
       onStream?.call(null);
     }
     onChange?.call();
@@ -188,6 +198,10 @@ class RtcLink {
     };
     peer.onConnectionState = (state) {
       if (!running) return;
+      if (cameraMode &&
+          state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        unawaited(capRelay(peer));
+      }
       if (!cameraMode) {
         if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
           unawaited(stop().then((_) => onState?.call('연결 실패 · 다시 연결해 주세요.')));
@@ -203,6 +217,37 @@ class RtcLink {
       }
     };
     return peer;
+  }
+
+  /// 영상이 중계 서버를 거쳐 갈 때만 화질을 낮춘다(720p → 480p, 0.7Mbps). 직접 연결은 그대로 둔다.
+  Future<void> capRelay(RTCPeerConnection peer) async {
+    try {
+      final stats = await peer.getStats();
+      final byId = {for (final r in stats) r.id: r};
+      final relay = stats.any(
+        (r) =>
+            r.type == 'candidate-pair' &&
+            r.values['nominated'] == true &&
+            r.values['state'] == 'succeeded' &&
+            (byId[r.values['localCandidateId']]?.values['candidateType'] ==
+                    'relay' ||
+                byId[r.values['remoteCandidateId']]?.values['candidateType'] ==
+                    'relay'),
+      );
+      if (!relay) return;
+      for (final sender in await peer.getSenders()) {
+        if (sender.track?.kind != 'video') continue;
+        final p = sender.parameters;
+        final encodings = p.encodings;
+        if (encodings == null || encodings.isEmpty) continue;
+        encodings.first
+          ..maxBitrate = 700000
+          ..scaleResolutionDownBy = 1.5;
+        await sender.setParameters(p);
+      }
+    } catch (_) {
+      // 화질을 낮추지 못해도 영상은 그대로 간다.
+    }
   }
 
   Future<void> message(Map<String, dynamic> msg) async {
@@ -226,6 +271,7 @@ class RtcLink {
       final peer = await peerFor(msg['viewerId']);
       peer.onTrack = (event) {
         if (event.streams.isNotEmpty) {
+          if (event.track.kind == 'video') videoTrackId = event.track.id;
           stream = event.streams.first;
           onStream?.call(stream);
         }
@@ -266,6 +312,8 @@ class RtcLink {
           candidates[id]?.add(candidate);
         }
       }
+    } else if (type == 'still-watching' && !cameraMode) {
+      onStillWatching?.call((msg['seconds'] as num?)?.toInt() ?? 60);
     } else if (type == 'unwatch') {
       final id = msg['viewerId'];
       await peers.remove(id)?.close();
@@ -345,6 +393,7 @@ class RtcLink {
     } else {
       await stream?.dispose();
       stream = null;
+      videoTrackId = null;
     }
     await socket?.close();
     socket = null;

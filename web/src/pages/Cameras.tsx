@@ -229,11 +229,13 @@ function Watch({
     [error, setError] = useState(''),
     [playing, setPlaying] = useState(false),
     [muted, setMuted] = useState(false),
-    [media, setMedia] = useState<'video' | 'audio' | null>(null);
+    [media, setMedia] = useState<'video' | 'audio' | null>(null),
+    [ask, setAsk] = useState<number | null>(null);
 
   useEffect(() => {
     const v = viewer.current;
     v.onState = setState;
+    v.onAsk = setAsk;
     v.onEnd = () => setPlaying(false);
     v.onStream = (stream) => {
       setMedia(stream ? (stream.getVideoTracks().length ? 'video' : 'audio') : null);
@@ -253,6 +255,7 @@ function Watch({
     };
     return () => {
       v.onState = () => {};
+      v.onAsk = () => {};
       v.onEnd = () => {};
       v.onStream = () => {};
       void v.stop();
@@ -319,6 +322,17 @@ function Watch({
             </div>
           )}
         </div>
+
+        {ask !== null && (
+          <div className="ask" role="alert">
+            <p>
+              <strong>계속 볼까요?</strong> 답이 없으면 {ask}초 뒤에 시청을 끝내요.
+            </p>
+            <Button variant="primary" onClick={() => viewer.current.keep()}>
+              계속 보기
+            </Button>
+          </div>
+        )}
 
         <div className="wtitle">
           <CameraTile camera={camera} index={index} size="lg" />

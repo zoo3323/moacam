@@ -11,6 +11,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
@@ -22,8 +23,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.njkim.moacam/device")
         val filter = IntentFilter("dev.njkim.moacam.STOP_CAPTURE")
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(stopReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(stopReceiver, filter)
+        ContextCompat.registerReceiver(this, stopReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         registered = true
         channel?.setMethodCallHandler { call, result ->
             when (call.method) {

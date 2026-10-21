@@ -190,3 +190,95 @@ test('a camera whose status timer is throttled stays online while its socket ans
     assert.equal(viewer.messages.some(m => m.type === 'ended'), false);
   } finally { await f.close(); }
 });
+
+test('deleting an account needs the password and removes the home, its cameras, devices and logins', async () => {
+  const f = await fixture(); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
+    const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: true, audio: false, control: false }]);
+    const second = await f.api('/auth/login', 'POST', { email: 'owner@example.com', password: 'moacam-password-123' });
+    const device = await f.ws(camera.device, true);
+    assert.equal((await f.api('/account/delete', 'POST', { password: 'wrong-password-123' }, owner)).status, 403);
+    assert.equal((await f.api('/me', 'GET', null, owner)).status, 200);
+    assert.equal((await f.api('/account/delete', 'POST', { password: 'moacam-password-123' })).status, 401);
+    assert.equal((await f.api('/account/delete', 'POST', { password: 'moacam-password-123' }, owner)).status, 200);
+    assert.equal((await f.api('/me', 'GET', null, owner)).status, 401);
+    assert.equal((await f.api('/me', 'GET', null, second.body.token)).status, 401);
+    assert.equal((await f.api('/auth/login', 'POST', { email: 'owner@example.com', password: 'moacam-password-123' })).status, 401);
+    assert.equal((await f.api('/device/me', 'GET', null, camera.device)).status, 401);
+    await waitFor(() => device.messages.some(m => m.type === 'revoked'));
+    const after = await f.api('/me', 'GET', null, family); assert.equal(after.status, 200); assert.equal(after.body.role, 'owner');
+    assert.equal(after.body.homes.length, 1); assert.deepEqual((await f.api('/cameras', 'GET', null, family)).body, []);
+    const again = await f.register('owner@example.com');
+    assert.deepEqual((await f.api('/cameras', 'GET', null, again)).body, []); assert.deepEqual((await f.api('/audit', 'GET', null, again)).body, []);
+  } finally { await f.close(); }
+});
+
+test('a family member deleting their account leaves the home intact and their name out of its history', async () => {
+  const f = await fixture(); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
+    const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: true, audio: false, control: false }]);
+    const viewer = await f.ws(family); const device = await f.ws(camera.device, true);
+    device.send(JSON.stringify({ type: 'status', status: state })); viewer.send(JSON.stringify({ type: 'watch', cameraId: camera.cameraId }));
+    await waitFor(() => device.messages.some(m => m.type === 'watch'));
+    assert.equal((await f.api('/account/delete', 'POST', { password: 'moacam-password-123' }, family)).status, 200);
+    await waitFor(() => viewer.messages.some(m => m.type === 'ended')); await waitFor(() => device.messages.some(m => m.type === 'unwatch'));
+    const members = await f.api('/members', 'GET', null, owner); assert.deepEqual(members.body.map(m => m.email), ['owner@example.com']);
+    assert.equal((await f.api('/cameras', 'GET', null, owner)).body.length, 1);
+    const history = JSON.stringify((await f.api('/audit', 'GET', null, owner)).body);
+    assert.doesNotMatch(history, /family/); assert.match(history, /camera\.created/);
+  } finally { await f.close(); }
+});
+
+async function live(f, camera) {
+  const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
+  await waitFor(() => f.service.db.prepare('SELECT last_seen FROM cameras WHERE id=?').get(camera.cameraId).last_seen > 0);
+  return source;
+}
+async function watching(f, token, cameraId) {
+  const viewer = await f.ws(token); viewer.send(JSON.stringify({ type: 'watch', cameraId }));
+  await waitFor(() => viewer.messages.some(m => m.type === 'watching' || m.type === 'error'));
+  return viewer;
+}
+
+test('a home cannot register more cameras or invite more people than its limits', async () => {
+  const f = await fixture({ limits: { cameras: 2, members: 2 } }); try {
+    const owner = await f.register('owner@example.com');
+    assert.equal((await f.api('/cameras', 'POST', { name: '거실', kind: 'web' }, owner)).status, 201);
+    assert.equal((await f.api('/cameras', 'POST', { name: '현관', kind: 'web' }, owner)).status, 201);
+    const third = await f.api('/cameras', 'POST', { name: '방', kind: 'web' }, owner);
+    assert.equal(third.status, 409); assert.match(third.body.error, /2대까지/);
+    // 소유자 1명 + 보낸 초대 1건이면 가득 찬 것으로 센다.
+    assert.equal((await f.api('/invites', 'POST', { email: 'a@example.com', role: 'family', grants: [] }, owner)).status, 201);
+    const second = await f.api('/invites', 'POST', { email: 'b@example.com', role: 'family', grants: [] }, owner);
+    assert.equal(second.status, 409); assert.match(second.body.error, /2명까지/);
+  } finally { await f.close(); }
+});
+
+test('viewers beyond the per-camera and per-home limits are turned away with a reason', async () => {
+  const f = await fixture({ limits: { viewersPerCamera: 1, viewersPerHome: 2 } }); try {
+    const owner = await f.register('owner@example.com');
+    const a = await f.paired(owner, '거실'), b = await f.paired(owner, '현관'), c = await f.paired(owner, '방');
+    for (const camera of [a, b, c]) await live(f, camera);
+    assert.ok((await watching(f, owner, a.cameraId)).messages.some(m => m.type === 'watching'));
+    const sameCamera = await watching(f, owner, a.cameraId);
+    assert.match(sameCamera.messages.find(m => m.type === 'error').message, /1명이 이 카메라를/);
+    assert.ok((await watching(f, owner, b.cameraId)).messages.some(m => m.type === 'watching'));
+    const thirdInHome = await watching(f, owner, c.cameraId);
+    assert.match(thirdInHome.messages.find(m => m.type === 'error').message, /우리 집 카메라를 지금 2명/);
+  } finally { await f.close(); }
+});
+
+test('a long watch is asked whether to continue; answering keeps it, silence ends it', async () => {
+  const f = await fixture({ limits: { watchMs: 150, answerMs: 200 } }); try {
+    const owner = await f.register('owner@example.com'); const camera = await f.paired(owner); const source = await live(f, camera);
+    const viewer = await watching(f, owner, camera.cameraId);
+    await waitFor(() => viewer.messages.some(m => m.type === 'still-watching'));
+    assert.ok(!viewer.messages.some(m => m.type === 'ended'));
+    viewer.send(JSON.stringify({ type: 'continue' }));
+    await new Promise(r => setTimeout(r, 120)); assert.ok(!viewer.messages.some(m => m.type === 'ended'), '답한 뒤에는 이어진다');
+    await waitFor(() => viewer.messages.filter(m => m.type === 'still-watching').length === 2);
+    await waitFor(() => viewer.messages.some(m => m.type === 'ended'));
+    assert.match(viewer.messages.find(m => m.type === 'ended').reason, /오래 켜 두어/);
+    assert.ok(source.messages.some(m => m.type === 'unwatch'), '카메라 쪽 연결도 닫는다');
+  } finally { await f.close(); }
+});

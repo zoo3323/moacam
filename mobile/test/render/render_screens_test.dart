@@ -1,6 +1,8 @@
 // 화면을 폰 없이 그림으로 뽑아 본다. 평소 `flutter test`에서는 건너뛴다.
 //
-//   MOA_RENDER_OUT=<폴더> [MOA_RENDER_TEXT_SCALE=1.3] flutter test test/render/render_screens_test.dart
+//   MOA_RENDER_OUT=<폴더> [MOA_RENDER_TEXT_SCALE=1.3] [MOA_RENDER_SIZE=320x568] flutter test test/render/render_screens_test.dart
+//
+// 글자나 칸이 화면 밖으로 넘치면 시험이 실패한다. 여러 화면 크기를 돌려 넘침을 찾는 데 쓴다.
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -49,14 +51,20 @@ void main() {
   final scale = double.tryParse(
     Platform.environment['MOA_RENDER_TEXT_SCALE'] ?? '',
   );
+  // 화면 크기(dp). 기본은 갤럭시 S24+에 가까운 360x780.
+  final sizeText = Platform.environment['MOA_RENDER_SIZE']?.split('x');
+  final phone = sizeText == null
+      ? const Size(360, 780)
+      : Size(double.parse(sizeText[0]), double.parse(sizeText[1]));
   final boundary = GlobalKey();
 
   Future<void> shot(
     WidgetTester tester,
     String name,
     Widget page, {
-    Size size = const Size(360, 780),
+    Size? wide,
   }) async {
+    final size = wide ?? phone;
     await tester.binding.setSurfaceSize(size);
     tester.view.devicePixelRatio = 3;
     tester.view.physicalSize = size * 3;
@@ -85,7 +93,9 @@ void main() {
     await tester.runAsync(() async {
       final image = await render.toImage(pixelRatio: 3);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      final suffix = scale == null ? '' : '-x$scale';
+      final suffix =
+          (sizeText == null ? '' : '-${sizeText.join('x')}') +
+          (scale == null ? '' : '-x$scale');
       await File('$out/$name$suffix.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
     });
@@ -186,7 +196,7 @@ void main() {
       tester,
       '12-home-wide',
       HomeShell(api: api, onLogout: () {}, store: store),
-      size: const Size(840, 780),
+      wide: const Size(840, 780),
     );
     // 화면이 닫히며 남기는 일을 흘려보낸다.
     await tester.pumpWidget(const SizedBox());
