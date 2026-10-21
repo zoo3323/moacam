@@ -2,10 +2,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
-import { createApplication } from '../app.mjs';
+import { startServer } from '../node.mjs';
+import { firebaseVerifier } from '../src/auth.js';
+
+// 시험용 Firebase: 직접 만든 키로 ID 토큰을 서명하고, 서버에는 그 공개 키를 준다.
+const PROJECT = 'moacam-test';
+const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+const jwk = { ...await crypto.subtle.exportKey('jwk', pair.publicKey), kid: 'test-key' };
+const b64 = value => Buffer.from(value).toString('base64url');
+async function idToken(claims, { key = pair.privateKey, kid = 'test-key' } = {}) {
+  const at = Math.floor(Date.now() / 1000);
+  const head = b64(JSON.stringify({ alg: 'RS256', kid, typ: 'JWT' }));
+  const body = b64(JSON.stringify({ iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, iat: at, exp: at + 3600, auth_time: at, email_verified: true, ...claims }));
+  return `${head}.${body}.${b64(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(`${head}.${body}`)))}`;
+}
+const tokenFor = (email, claims = {}) => idToken({ sub: `uid-${email.split('@')[0]}`, email, ...claims });
 
 async function fixture(options = {}) {
-  const service = createApplication({ databasePath: ':memory:', publicUrl: 'http://localhost:8080', test: true, stunUrl: '', ...options });
+  const service = await startServer({ databasePath: ':memory:', publicUrl: 'http://localhost:8080', test: true, iceServers: async () => [], pingMs: 25000,
+    verifyToken: firebaseVerifier({ projectId: PROJECT, fetchKeys: async () => ({ keys: [jwk] }) }), ...options });
   service.server.listen(0, '127.0.0.1'); await once(service.server, 'listening');
   const base = `http://127.0.0.1:${service.server.address().port}`;
   const sockets = [];
@@ -13,7 +28,7 @@ async function fixture(options = {}) {
     const response = await fetch(base + '/api' + path, { method, headers: { 'Content-Type': 'application/json', 'X-MoaCam': '1', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra }, ...(body ? { body: JSON.stringify(body) } : {}) });
     return { status: response.status, body: await response.json(), headers: response.headers };
   }
-  async function register(email) { const result = await api('/auth/register', 'POST', { email, name: email.split('@')[0], password: 'moacam-password-123' }); assert.equal(result.status, 201); return result.body.token; }
+  async function register(email) { const token = await tokenFor(email); const result = await api('/account', 'POST', { name: email.split('@')[0] }, token); assert.equal(result.status, 201); return token; }
   async function paired(owner, name = '거실', kind = 'web') {
     const camera = await api('/cameras', 'POST', { name, kind }, owner); assert.equal(camera.status, 201);
     const claim = await api('/device/claim', 'POST', { token: camera.body.token }); assert.equal(claim.status, 200);
@@ -43,17 +58,31 @@ async function join(f, owner, email, grants, role = 'family') {
   return family;
 }
 
-test('registration protects credentials and persists across logout; CSRF/origin checked', async () => {
+test('only valid, verified Firebase tokens get in; a profile is made once; CSRF/origin checked', async () => {
+  const f = await fixture(); try {
+    assert.equal((await f.api('/me')).status, 401);
+    const stranger = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign']);
+    assert.equal((await f.api('/me', 'GET', null, await idToken({ sub: 'x', email: 'x@example.com' }, { key: stranger.privateKey }))).status, 401, '다른 키로 서명');
+    assert.equal((await f.api('/me', 'GET', null, await tokenFor('x@example.com', { aud: 'other-project' }))).status, 401, '다른 프로젝트');
+    assert.equal((await f.api('/me', 'GET', null, await tokenFor('x@example.com', { exp: Math.floor(Date.now() / 1000) - 1 }))).status, 401, '만료');
+    const unverified = await f.api('/account', 'POST', { name: '미인증' }, await tokenFor('x@example.com', { email_verified: false }));
+    assert.equal(unverified.status, 403); assert.equal(unverified.body.code, 'verify-email');
+    const fresh = await tokenFor('owner@example.com');
+    const before = await f.api('/me', 'GET', null, fresh); assert.equal(before.status, 404); assert.equal(before.body.code, 'no-profile');
+    const owner = await f.register('owner@example.com');
+    assert.equal((await f.api('/account', 'POST', { name: '두 번째' }, owner)).status, 200, '두 번 불러도 집이 하나');
+    const me = await f.api('/me', 'GET', null, owner); assert.equal(me.body.role, 'owner'); assert.equal(me.body.homes.length, 1); assert.equal(me.body.user.name, 'owner');
+    const raw = await fetch(f.base + '/api/account', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${owner}` }, body: JSON.stringify({ name: 'x' }) }); assert.equal(raw.status, 403);
+    assert.equal((await f.api('/me', 'GET', null, owner, { Origin: 'https://evil.example' })).status, 403);
+  } finally { await f.close(); }
+});
+
+test('web camera pairing sets HttpOnly SameSite cookies', async () => {
   const f = await fixture(); try {
     const owner = await f.register('owner@example.com');
-    const me = await f.api('/me', 'GET', null, owner); assert.equal(me.body.role, 'owner'); assert.equal(me.body.user.password, undefined);
-    assert.equal((await f.api('/auth/login', 'POST', { email: 'owner@example.com', password: 'wrong-password-123' })).status, 401);
-    const raw = await fetch(f.base + '/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }); assert.equal(raw.status, 403);
-    assert.equal((await f.api('/me', 'GET', null, owner, { Origin: 'https://evil.example' })).status, 403);
-    const logout = await f.api('/auth/logout', 'POST', {}, owner); assert.equal(logout.status, 200);
-    assert.equal((await f.api('/me', 'GET', null, owner)).status, 401);
-    const login = await f.api('/auth/login', 'POST', { email: 'owner@example.com', password: 'moacam-password-123' }); assert.equal(login.status, 200);
-    assert.match(login.headers.get('set-cookie'), /HttpOnly/); assert.match(login.headers.get('set-cookie'), /SameSite=Strict/);
+    const camera = await f.api('/cameras', 'POST', { name: '거실', kind: 'web' }, owner);
+    const claim = await f.api('/device/claim', 'POST', { token: camera.body.token });
+    assert.match(claim.headers.get('set-cookie'), /moacam_claim=.*HttpOnly.*SameSite=Strict/);
   } finally { await f.close(); }
 });
 
@@ -180,7 +209,7 @@ test('history names the camera or person involved, never an internal id', async 
 });
 
 test('a camera whose status timer is throttled stays online while its socket answers pings', async () => {
-  const f = await fixture({ liveWindowMs: 400, sweepMs: 60 }); try {
+  const f = await fixture({ liveWindowMs: 400, sweepMs: 60, pingMs: 60 }); try {
     const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
     const source = await f.ws(camera.device, true); source.send(JSON.stringify({ type: 'status', status: state }));
     const viewer = await f.ws(owner); viewer.send(JSON.stringify({ type: 'watch', cameraId: camera.cameraId }));
@@ -191,19 +220,17 @@ test('a camera whose status timer is throttled stays online while its socket ans
   } finally { await f.close(); }
 });
 
-test('deleting an account needs the password and removes the home, its cameras, devices and logins', async () => {
+test('deleting an account needs a fresh sign-in and removes the home, its cameras and devices', async () => {
   const f = await fixture(); try {
     const owner = await f.register('owner@example.com'); const camera = await f.paired(owner);
     const family = await join(f, owner, 'family@example.com', [{ cameraId: camera.cameraId, video: true, audio: false, control: false }]);
-    const second = await f.api('/auth/login', 'POST', { email: 'owner@example.com', password: 'moacam-password-123' });
     const device = await f.ws(camera.device, true);
-    assert.equal((await f.api('/account/delete', 'POST', { password: 'wrong-password-123' }, owner)).status, 403);
+    const stale = await tokenFor('owner@example.com', { auth_time: Math.floor(Date.now() / 1000) - 600 });
+    const refused = await f.api('/account/delete', 'POST', {}, stale); assert.equal(refused.status, 401); assert.equal(refused.body.code, 'reauth');
     assert.equal((await f.api('/me', 'GET', null, owner)).status, 200);
-    assert.equal((await f.api('/account/delete', 'POST', { password: 'moacam-password-123' })).status, 401);
-    assert.equal((await f.api('/account/delete', 'POST', { password: 'moacam-password-123' }, owner)).status, 200);
-    assert.equal((await f.api('/me', 'GET', null, owner)).status, 401);
-    assert.equal((await f.api('/me', 'GET', null, second.body.token)).status, 401);
-    assert.equal((await f.api('/auth/login', 'POST', { email: 'owner@example.com', password: 'moacam-password-123' })).status, 401);
+    assert.equal((await f.api('/account/delete', 'POST', {})).status, 401);
+    assert.equal((await f.api('/account/delete', 'POST', {}, owner)).status, 200);
+    assert.equal((await f.api('/me', 'GET', null, owner)).body.code, 'no-profile');
     assert.equal((await f.api('/device/me', 'GET', null, camera.device)).status, 401);
     await waitFor(() => device.messages.some(m => m.type === 'revoked'));
     const after = await f.api('/me', 'GET', null, family); assert.equal(after.status, 200); assert.equal(after.body.role, 'owner');
@@ -220,7 +247,7 @@ test('a family member deleting their account leaves the home intact and their na
     const viewer = await f.ws(family); const device = await f.ws(camera.device, true);
     device.send(JSON.stringify({ type: 'status', status: state })); viewer.send(JSON.stringify({ type: 'watch', cameraId: camera.cameraId }));
     await waitFor(() => device.messages.some(m => m.type === 'watch'));
-    assert.equal((await f.api('/account/delete', 'POST', { password: 'moacam-password-123' }, family)).status, 200);
+    assert.equal((await f.api('/account/delete', 'POST', {}, family)).status, 200);
     await waitFor(() => viewer.messages.some(m => m.type === 'ended')); await waitFor(() => device.messages.some(m => m.type === 'unwatch'));
     const members = await f.api('/members', 'GET', null, owner); assert.deepEqual(members.body.map(m => m.email), ['owner@example.com']);
     assert.equal((await f.api('/cameras', 'GET', null, owner)).body.length, 1);

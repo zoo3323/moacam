@@ -9,7 +9,7 @@ const password = 'moacam-shots-1234';
 const only = process.argv.slice(2);
 const want = (name) => !only.length || only.some((key) => name.includes(key));
 
-const server = spawn('node', ['server/test/browser-server.mjs'], { stdio: 'ignore' });
+const server = spawn('node', ['worker/test/browser-server.mjs'], { stdio: 'ignore' });
 const stop = () => server.kill('SIGTERM');
 process.on('exit', stop);
 

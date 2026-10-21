@@ -1,6 +1,8 @@
-# 모아캠 MVP 0.2.0
+# 모아캠 0.3.0 (서버 전환 중)
 
-공기계 Android 앱 또는 집 PC·노트북의 웹캠을 카메라로 사용하고, 로그인한 휴대폰에서 보는 홈캠. 이름은 임시다. Flutter Android + React 웹 + Node API/WebSocket + SQLite로 구현했다.
+공기계 Android 앱 또는 집 PC·노트북의 웹캠을 카메라로 사용하고, 로그인한 휴대폰에서 보는 홈캠. 이름은 임시다. Flutter Android + React 웹으로 만들고, 서버는 Cloudflare Workers(Durable Object + SQLite) 무료 플랜에서, 로그인은 Firebase Authentication 무료 플랜에서 돈다.
+
+> **0.3.0 전환 중:** 서버는 Firebase 로그인 + Cloudflare 구조로 옮겼지만 앱과 웹의 로그인 화면은 아직 옛 서버 방식(`/auth/register`, `/auth/login`)이다. 앱·웹을 Firebase 로그인으로 바꾸기 전까지는 둘이 서로 붙지 않는다.
 
 ## 들어 있는 기능
 
@@ -18,40 +20,36 @@
 
 브라우저가 전원 정보를 제공하지 않으면 `기기에서 확인할 수 없음`으로 표시한다. **PC 탭 상태는 모니터 전원 상태가 아니다.** PC가 잠자기·종료되거나 카메라 탭을 닫으면 촬영은 유지되지 않는다. 검은 화면 표시는 실제 화면 잠금이 아니며, Android에서 실제 화면을 끄려면 전원 버튼을 사용한다.
 
-## 개발 서버 실행
+## 서버 구조
 
-Node.js 24 이상, npm, Android 빌드는 Flutter/Android SDK가 필요하다.
+- `worker/src/core.js`: API·권한·초대·카메라 등록·시그널링·시청 한도. 저장소와 웹소켓을 바깥에서 받아서 어느 실행 환경에서도 같은 코드가 돈다.
+- `worker/src/worker.js`: Cloudflare 진입점. `/api`·`/signal`은 Durable Object 하나(`Hub`)가 받고 나머지는 `web/dist` 정적 파일이다. 웹소켓은 hibernation 방식이라 쉬는 연결에는 요금(무료 한도)이 쌓이지 않는다.
+- `worker/src/auth.js`: Firebase ID 토큰 확인(구글 공개 키로 서명·발급처·대상·만료 검사). 이메일 인증을 마친 계정만 받는다.
+- `worker/node.mjs`: 같은 `core.js`를 Node 서버 한 대로 돌린다. 맥 개발·테스트용이고, 나중에 서버 한 대로 옮길 때도 쓴다.
+
+무료 한도를 아끼려고 카메라 상태는 소켓에만 두고 DB에는 상태가 바뀔 때·5분마다·끊길 때만 쓴다. 시청 확인("계속 볼까요?")과 정리는 시청이 있을 때만 알람으로 깨운다.
+
+## 개발 서버 실행 (맥)
+
+Node.js 24 이상이 필요하다.
 
 ```sh
 npm ci
 npm --prefix web ci
-cp .env.example .env
+cp .env.example .env   # FIREBASE_PROJECT_ID를 채운다
 npm run build
-npm start
+npm run dev
 ```
 
-Mac에서 `http://localhost:8080`을 연다. 이 주소는 같은 Mac에서만 쓴다. `http://192.168...`에서는 일반 브라우저가 카메라 사용을 허용하지 않을 수 있어 기기간 테스트는 HTTPS를 사용한다.
+`http://localhost:8080`을 연다. 웹 개발 서버(`npm --prefix web run dev`)는 `/api`·`/signal`을 8080으로 넘긴다.
 
-## HTTPS로 기기간 테스트
+## Cloudflare 배포
 
-간단히 `npm run preview`를 실행하면 임시 주소를 받고 HTTPS용 서버까지 시작한다. Mac에서는 `scripts/preview.command`를 더블 클릭해도 된다. 출력된 주소를 앱에도 넣고, 종료할 때 Ctrl+C를 누른다. 이 명령은 cloudflared 설치와 웹 빌드가 필요하다.
+1. `wrangler.jsonc`의 `vars`에 `FIREBASE_PROJECT_ID`와 `PUBLIC_URL`(`https://moacam.<서브도메인>.workers.dev`)을 넣는다.
+2. `npx wrangler login` 뒤 `npm run deploy`.
+3. Firebase 콘솔 > Authentication > 설정 > 승인된 도메인에 workers.dev 주소를 넣는다.
 
-수동으로 실행하려면 첫 터미널에서 임시 터널을 실행한다. 영상은 이 터널에 저장되지 않으며 API·연결 신호에 사용한다.
-
-```sh
-cloudflared tunnel --url http://127.0.0.1:8081 --no-autoupdate
-```
-
-출력된 `https://....trycloudflare.com` 주소를 두 번째 터미널의 `PUBLIC_URL`에 넣는다.
-
-```sh
-PORT=8081 PUBLIC_URL=https://여기에-터널-주소.trycloudflare.com \
-DATABASE_PATH=./data/preview.sqlite TRUST_PROXY=1 NODE_ENV=production npm start
-```
-
-Android 로그인 화면의 `연결할 서버 주소`에도 **같은 HTTPS 주소**를 넣는다. 주소를 바꾸면 기기와 계정 인증을 초기화하므로 다시 로그인·등록한다. 터널 프로세스가 종료되면 주소가 작동하지 않는다. 임시 터널에는 운영 서비스의 가용성이 보장되지 않는다. [Cloudflare Quick Tunnels 공식 안내](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
-
-HTTPS는 앱과 서버 연결을 준비한다. 서로 다른 Wi-Fi·통신사에서 WebRTC 직접 연결이 안 되면 별도의 TURN 중계 서버가 필요하다. 현재 임시 미리보기에는 TURN을 연결하지 않았다.
+TURN(서로 다른 망에서 직접 연결이 막힐 때의 중계)은 아직 켜지 않았다. Cloudflare Realtime TURN 키를 만들면 `TURN_KEY_ID`·`TURN_KEY_TOKEN`(비밀 값은 `wrangler secret put`)으로 켠다. 응답 형식은 켤 때 실제로 확인해야 한다. 한도는 `MAX_CAMERAS_PER_HOME`, `MAX_MEMBERS_PER_HOME`, `MAX_VIEWERS_PER_CAMERA`, `MAX_VIEWERS_PER_HOME`, `WATCH_CHECK_MS`, `WATCH_ANSWER_MS`로 바꿀 수 있다.
 
 ## 첫 사용 순서
 
@@ -77,27 +75,6 @@ flutter build apk --release --target-platform android-arm64 \
 
 USB 개발 테스트에서는 debug APK와 `adb reverse tcp:8080 tcp:8080`으로 앱 주소 `http://127.0.0.1:8080`을 사용할 수 있다. 이 방법은 외부 접속이 아니다.
 
-## 고정 HTTPS 서버와 TURN
-
-Linux 서버용 예시는 `deploy/`에 있다. 고정 도메인의 DNS가 서버를 가리키고 80/443 포트를 열어야 한다. 도메인·호스팅·TURN은 자동으로 구매/배포하지 않았다.
-
-```sh
-cp deploy/.env.example deploy/.env
-# deploy/.env의 MOACAM_DOMAIN을 실제 도메인으로 수정
-docker compose --env-file deploy/.env -f deploy/compose.yaml up --build -d
-```
-
-앱과 Caddy는 각각 서버와 HTTPS 프록시를 담당한다. SQLite는 Docker `app_data` 볼륨에 저장된다. 예시는 현재 Mac에 Docker가 없어 실행 검증하지 않았다. [Caddy HTTPS 프록시 공식 안내](https://caddyserver.com/docs/quick-starts/reverse-proxy).
-
-TURN은 공인 IP가 있는 별도 서버에 `deploy/turnserver.conf.example`을 실제 인증서·도메인·임의 secret으로 바꿔 구성한다. 앱 서버 `TURN_SECRET`에는 coturn의 `static-auth-secret`과 같은 값을 넣는다. `TURN_URLS` 예:
-
-```dotenv
-TURN_URLS=turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp,turns:turn.example.com:5349?transport=tcp
-TURN_SECRET=여기에-실제-임의-secret
-```
-
-Coturn의 UDP/TCP 3478, TCP 5349, UDP 49160–49200을 방화벽에서 허용한다. NAT 뒤의 TURN 서버는 `external-ip`와 포트 매핑도 구성한다. Caddy의 HTTPS 터널만으로 TURN의 UDP 릴레이를 대체할 수 없다. 서버는 10분 유효 HMAC 자격 증명을 만들어 클라이언트에 보내므로 고정 TURN 비밀번호를 앱에 넣지 않는다. [Coturn 공식 설정 예시](https://github.com/coturn/coturn/blob/master/examples/etc/turnserver.conf).
-
 ## 검증
 
 ```sh
@@ -108,21 +85,21 @@ npm run test:e2e
 
 화면은 0.2.0에서 「라이브」 방향으로 전면 재구성했다(규칙은 `DESIGN.md`). 늘 밝은 화면이고 카메라 목록에 미리보기 사진은 없다.
 
-서버 테스트 11개는 로그인·CSRF·다른 집 접근 차단·관리자 권한·일회용 토큰·실시간 권한 해제·기기 해제·촬영 중지와, 0.1.1에서 고친 집에서 빠진 가족의 복귀·기록의 이름 표시·상태 보고가 늦는 카메라의 연결 유지를 검증한다. 앱 테스트(`cd mobile && flutter test`) 18개는 상태 문구와 데이터 계층, 새 화면의 동작(라이브 목록, 연결 승인, 서버에 닿지 못할 때의 탈출, 꺼진 카메라, 권한 설정)을 검증한다. 브라우저 테스트 3개는 가상 카메라의 실제 WebRTC 영상 수신, 소리 제한 시 오디오 트랙 0개, 권한 해제 즉시 종료, 첫 촬영 전 장치 선택, 모바일 가입·로그아웃, 승인 대기 중 새로 고침, 촬영 중지 뒤 시청 재시작을 검증한다. 실제 고객 데이터나 반려동물 영상을 사용하는 테스트가 아니다.
+서버 테스트 17개(`npm test`, Node에서 `core.js`를 돌린다)는 Firebase 토큰 검사(다른 키·다른 프로젝트·만료·미인증 거부)·CSRF·다른 집 접근 차단·관리자 권한·일회용 토큰·실시간 권한 해제·기기 해제·촬영 중지·집에서 빠진 가족의 복귀·기록의 이름 표시·상태 보고가 늦는 카메라의 연결 유지·계정 삭제(5분 안 재로그인 필요)·사용량 한도·"계속 볼까요?"를 검증한다. Cloudflare에서 실제로 돌려 본 검증은 아직 없다. 앱 테스트(`cd mobile && flutter test`) 18개는 상태 문구와 데이터 계층, 새 화면의 동작(라이브 목록, 연결 승인, 서버에 닿지 못할 때의 탈출, 꺼진 카메라, 권한 설정)을 검증한다. 브라우저 테스트(웹 로그인 전환 뒤 다시 맞춰야 함)는 가상 카메라의 실제 WebRTC 영상 수신, 소리 제한 시 오디오 트랙 0개, 권한 해제 즉시 종료, 첫 촬영 전 장치 선택, 모바일 가입·로그아웃, 승인 대기 중 새로 고침, 촬영 중지 뒤 시청 재시작을 검증한다. 실제 고객 데이터나 반려동물 영상을 사용하는 테스트가 아니다.
 
 HTTPS 임시 주소에서 API·WSS·브라우저 영상 수신을 별도로 확인했다. 두 브라우저는 Mac의 같은 네트워크에서 실행되어 **LTE·집 Wi-Fi 교차망 성공을 확인한 것은 아니다.** 실제 Android 실행과 화면 잠금 후 지속 촬영 결과는 `VALIDATION.md`에 따로 기록한다.
 
 ## 보안과 MVP 한계
 
-- 비밀번호는 개별 salt와 scrypt로 저장한다. 사용자·카메라 인증을 분리하고 토큰은 서버에 해시로 저장한다. 웹 쿠키는 HttpOnly/SameSite이며 HTTPS에서는 Secure다. Android 토큰은 secure storage에 저장한다.
+- 로그인·비밀번호·이메일 인증·비밀번호 재설정은 Firebase Authentication이 맡고, 서버는 비밀번호를 갖지 않는다. 카메라 기기 인증은 따로 두고 기기 토큰은 서버에 해시로 저장한다. 웹 카메라 쿠키는 HttpOnly/SameSite이며 HTTPS에서는 Secure다.
 - 가족의 허용 범위는 서버가 확인하고 카메라가 해당 미디어 트랙만 보낸다. 권한 변경·해제 시 열린 연결도 종료한다. 촬영은 사용자 조작으로 시작하고 Android는 촬영 알림을 표시한다.
 - 서버는 영상 파일을 저장하지 않는다. WebRTC 미디어는 DTLS-SRTP로 전송된다. TURN을 사용하면 암호화된 미디어가 TURN 서버를 경유한다. 이것은 서버나 단말이 침해돼도 안전하다는 보장은 아니다.
-- **이메일 소유권 확인, 비밀번호 재설정, 계정/집 삭제, 분실 기기에서 모든 계정 세션 해제, 2단계 인증은 아직 없다.** 초대 이메일 일치는 계정 문자열 검사이며 실제 메일함 소유 확인이 아니다. 공개 서비스 출시 전 보완해야 한다.
+- 초대는 이메일 인증을 마친 계정의 이메일과 맞아야 수락된다. 2단계 인증은 아직 없다.
 - 장시간 촬영의 발열·배터리·Android 제조사별 백그라운드 정책과 서로 다른 통신사의 TURN 연결은 추가 실기기 검증이 필요하다. [Android 카메라 foreground service 공식 안내](https://developer.android.com/develop/background-work/services/fgs/service-types#camera).
 - 녹화·이벤트 알림·양방향 음성·AI 분석·결제·스토어 배포는 포함하지 않았다. 이번 버전은 핵심 흐름을 검증하는 MVP다.
 
 ## 프로젝트 구조
 
-`server/` API·권한·SQLite·시그널링, `web/` PC촬영·시청·관리(`src/pages/` 화면, `src/ui.tsx` 공통 부품, `src/style.css`), `mobile/` Android 촬영·시청·관리(`lib/screens/`, `lib/ui/`), `deploy/` 운영 설정 예시, `tool/brand/` 아이콘·글꼴 만들기. 환경값 `.env`와 데이터 `data/`는 소스 공유 파일에 넣지 않는다.
+`worker/` 서버(API·권한·SQLite·시그널링), `web/` PC촬영·시청·관리(`src/pages/` 화면, `src/ui.tsx` 공통 부품, `src/style.css`), `mobile/` Android 촬영·시청·관리(`lib/screens/`, `lib/ui/`), `tool/brand/` 아이콘·글꼴 만들기. 환경값 `.env`와 데이터 `data/`는 소스 공유 파일에 넣지 않는다.
 
 한국어 글꼴은 Pretendard 기반의 앱 내 별칭 MoaSans(본문)와 Black Han Sans(로고·제목)를 사용한다. 둘 다 SIL Open Font License이고 각 `fonts/` 폴더에 라이선스 파일을 포함했다. [Pretendard 원본 프로젝트](https://github.com/orioncactus/pretendard).

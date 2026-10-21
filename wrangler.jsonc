@@ -1,0 +1,21 @@
+// Cloudflare 배포 설정. 배포: npm run deploy (wrangler 로그인 필요)
+{
+  "name": "moacam",
+  "main": "worker/src/worker.js",
+  "compatibility_date": "2026-10-01",
+  // 웹 화면(web/dist)은 정적 파일로 내보내고, /api·/signal만 서버 코드가 받는다.
+  "assets": {
+    "directory": "web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/signal"]
+  },
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  // 무료 플랜은 SQLite 저장소를 쓰는 Durable Object만 만들 수 있다.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "vars": {
+    // Firebase 프로젝트와 workers.dev 주소가 정해지면 채운다.
+    "FIREBASE_PROJECT_ID": "",
+    "PUBLIC_URL": ""
+  }
+}

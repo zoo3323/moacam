@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "104061644020",
+    "project_id": "moacam-45a47",
+    "storage_bucket": "moacam-45a47.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:104061644020:android:c82d8fb31bbab5f9b2c2a1",
+        "android_client_info": {
+          "package_name": "dev.njkim.moacam"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDp4xX3CBo2rrOaqgnIxrMDQnpEXD0kqt8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
