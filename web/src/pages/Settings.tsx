@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { EmailAuthProvider, deleteUser, reauthenticateWithCredential } from 'firebase/auth';
+import { EmailAuthProvider, browserPopupRedirectResolver, deleteUser, reauthenticateWithCredential, reauthenticateWithPopup } from 'firebase/auth';
 import { api, ApiError } from '../api';
-import { auth, authMessage } from '../firebase';
+import { auth, authMessage, closedPopup, google, usesPassword } from '../firebase';
 import type { Me } from '../App';
 import { roleName } from '../model';
 import { Button, ErrorText, Field, KV } from '../ui';
@@ -28,16 +28,18 @@ export function Settings({
     setBusy(true);
     setError('');
     try {
-      // 비밀번호를 다시 확인해 새로 로그인한 토큰을 받고, 서버의 집·카메라·기록을 지운 뒤 Firebase 계정을 지운다.
+      // 본인인지 다시 확인해(비밀번호, 구글로만 가입했으면 구글 계정) 새로 로그인한 토큰을 받고,
+      // 서버의 집·카메라·기록을 지운 뒤 Firebase 계정을 지운다.
       const user = auth.currentUser;
       if (!user?.email) throw new Error('다시 로그인한 뒤 시도해 주세요.');
-      await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+      if (usesPassword(user)) await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+      else await reauthenticateWithPopup(user, google, browserPopupRedirectResolver);
       await user.getIdToken(true);
       await api('/account/delete', 'POST', {});
       await deleteUser(user);
       onDeleted();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : authMessage(err));
+      if (!closedPopup(err)) setError(err instanceof ApiError ? err.message : authMessage(err));
       setBusy(false);
     }
   }
@@ -88,15 +90,19 @@ export function Settings({
           </p>
           {deleting ? (
             <form onSubmit={deleteAccount}>
-              <Field
-                label="비밀번호"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                autoFocus
-              />
+              {usesPassword(auth.currentUser) ? (
+                <Field
+                  label="비밀번호"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  autoFocus
+                />
+              ) : (
+                <p className="note">삭제를 누르면 본인 확인을 위해 구글 계정을 한 번 더 골라요.</p>
+              )}
               <ErrorText message={error} />
               <div className="account-delete-actions">
                 <Button variant="stop" type="submit" disabled={busy}>

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 
 class ApiException implements Exception {
@@ -35,8 +36,20 @@ class Api {
   /// 서버가 로그인을 더 인정하지 않을 때 불린다. 이 기기의 로그인은 이미 지워진 상태다.
   void Function()? onSessionExpired;
 
+  /// 구글 로그인의 서버용(웹) OAuth 클라이언트 ID. Firebase 콘솔의 구글 로그인 설정에 나온다.
+  /// 이 값으로 받은 구글 ID 토큰을 Firebase가 확인한다.
+  static const googleClientId = String.fromEnvironment(
+    'MOACAM_GOOGLE_CLIENT_ID',
+    defaultValue: '',
+  );
+
   // 로그인은 Firebase가 맡는다. 시험에서는 아래 메서드들을 바꿔 끼워 Firebase 없이 돈다.
   FirebaseAuth get _auth => FirebaseAuth.instance;
+
+  /// 이 계정에 비밀번호가 있는지(구글로만 가입했으면 없다). 계정 삭제 때 무엇으로 본인 확인할지 정한다.
+  bool get usesPassword =>
+      _auth.currentUser?.providerData.any((p) => p.providerId == 'password') ??
+      true;
   void _sync() {
     user = _auth.currentUser?.uid;
     verified = _auth.currentUser?.emailVerified ?? false;
@@ -146,6 +159,47 @@ class Api {
     _sync();
   }
 
+  Future<void>? _googleReady;
+  Future<GoogleSignInAccount?> _pickGoogle() async {
+    if (googleClientId.isEmpty) throw Exception('구글 로그인이 아직 준비되지 않았어요.');
+    _googleReady ??= GoogleSignIn.instance.initialize(
+      serverClientId: googleClientId,
+    );
+    await _googleReady;
+    try {
+      return await GoogleSignIn.instance.authenticate();
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled ||
+          e.code == GoogleSignInExceptionCode.interrupted) {
+        return null;
+      }
+      throw Exception('구글 로그인을 하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    }
+  }
+
+  AuthCredential _googleCredential(GoogleSignInAccount account) {
+    final token = account.authentication.idToken;
+    if (token == null) throw Exception('구글 로그인을 하지 못했어요. 잠시 후 다시 시도해 주세요.');
+    return GoogleAuthProvider.credential(idToken: token);
+  }
+
+  /// 구글 계정으로 로그인한다. 처음이면 구글 계정 이름으로 내 집을 만들 수 있게 이름을 적어 둔다.
+  /// 사용자가 계정 고르기를 닫으면 false.
+  Future<bool> signInWithGoogle() async {
+    final account = await _pickGoogle();
+    if (account == null) return false;
+    await _auth.signInWithCredential(_googleCredential(account));
+    final name = account.displayName?.trim();
+    if (name != null && name.isNotEmpty) {
+      await storage.write(
+        key: 'pendingName',
+        value: name.length > 30 ? name.substring(0, 30) : name,
+      );
+    }
+    _sync();
+    return true;
+  }
+
   Future<void> sendPasswordReset(String email) =>
       _auth.sendPasswordResetEmail(email: email);
 
@@ -181,26 +235,37 @@ class Api {
   Future<void> signOut() async {
     try {
       await _auth.signOut();
+      // 다음에 구글로 로그인할 때 계정을 다시 고르게 한다.
+      if (_googleReady != null) await GoogleSignIn.instance.signOut();
     } finally {
       user = null;
       verified = false;
     }
   }
 
-  /// 비밀번호를 다시 확인한 뒤 계정과 내 집, 카메라 등록을 서버에서 지우고 Firebase 계정도 지운다.
-  /// 지워지면 이 기기의 카메라 등록도 지운다.
-  Future<void> deleteAccount(String password) async {
+  /// 본인인지 다시 확인한 뒤(비밀번호, 구글로만 가입했으면 구글 계정) 계정과 내 집, 카메라 등록을
+  /// 서버에서 지우고 Firebase 계정도 지운다. 지워지면 이 기기의 카메라 등록도 지운다.
+  /// 구글 계정 고르기를 닫으면 아무것도 지우지 않고 false.
+  Future<bool> deleteAccount([String password = '']) async {
     final account = _auth.currentUser;
     if (account?.email == null) throw Exception('다시 로그인한 뒤 시도해 주세요.');
-    await account!.reauthenticateWithCredential(
-      EmailAuthProvider.credential(email: account.email!, password: password),
-    );
+    if (usesPassword) {
+      await account!.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: account.email!, password: password),
+      );
+    } else {
+      final google = await _pickGoogle();
+      if (google == null) return false;
+      await account!.reauthenticateWithCredential(_googleCredential(google));
+    }
     await account.getIdToken(true);
     await call('/account/delete', method: 'POST', body: {});
     await account.delete();
     user = null;
     verified = false;
     await storage.delete(key: 'device');
+    if (_googleReady != null) await GoogleSignIn.instance.signOut();
+    return true;
   }
 }
 
@@ -216,6 +281,9 @@ String authText(FirebaseAuthException e) => switch (e.code) {
   'too-many-requests' => '시도가 너무 많아요. 잠시 후 다시 시도해 주세요.',
   'network-request-failed' => '인터넷 연결을 확인해 주세요.',
   'requires-recent-login' => '보안을 위해 비밀번호를 한 번 더 입력해 주세요.',
+  'account-exists-with-different-credential' =>
+    '이 이메일은 비밀번호로 가입돼 있어요. 이메일과 비밀번호로 로그인해 주세요.',
+  'user-mismatch' => '처음 로그인한 구글 계정을 골라 주세요.',
   _ => '로그인 요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.',
 };
 

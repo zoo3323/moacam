@@ -208,16 +208,80 @@ void main() {
     expect(api.user, isNull);
     expect(api.requests.where((r) => r == 'POST /account/delete').length, 1);
   });
+  testWidgets('계정 삭제: 구글로만 가입한 사람은 비밀번호 대신 구글 계정으로 확인하고, 고르기를 닫으면 남는다', (
+    tester,
+  ) async {
+    final api = _GoogleApi()..user = 'u1';
+    var left = false;
+    await show(
+      tester,
+      HomeShell(
+        api: api,
+        onLogout: () => left = true,
+        store: await ready(tester, api),
+      ),
+    );
+    await tester.tap(find.text('우리 집'));
+    await tester.pump();
+    final list = find
+        .ancestor(of: find.text('로그아웃'), matching: find.byType(Scrollable))
+        .first;
+    await tester.drag(list, const Offset(0, -600));
+    await tester.pump();
+    await tester.tap(find.text('계정 삭제'));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('구글 계정을 한 번 더'), findsOneWidget);
+    final confirm = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(TextButton, '계정 삭제'),
+    );
+    Future<void> press() async {
+      await tester.runAsync(() async {
+        await tester.tap(confirm);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+    }
+
+    await press(); // 첫 번째는 계정 고르기를 닫는다
+    expect(left, isFalse);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await press();
+    expect(left, isTrue);
+    expect(api.requests.where((r) => r == 'POST /account/delete').length, 1);
+  });
+}
+
+/// 구글로만 가입한 계정. 첫 번째 확인은 사용자가 계정 고르기를 닫은 것으로 친다.
+class _GoogleApi extends SampleApi {
+  var picks = 0;
+  @override
+  bool get usesPassword => false;
+  @override
+  Future<bool> deleteAccount([String password = '']) async {
+    if (++picks == 1) return false;
+    requests.add('POST /account/delete');
+    user = null;
+    return true;
+  }
 }
 
 /// 비밀번호가 맞을 때만 계정을 지운다(실제 앱은 Firebase가 비밀번호를 확인한 뒤 서버에 지우라고 한다).
 class _DeletableApi extends SampleApi {
   @override
-  Future<void> deleteAccount(String password) async {
+  Future<bool> deleteAccount([String password = '']) async {
     if (password != 'right-password-1') {
       throw ApiException('비밀번호가 맞지 않아요.', 403);
     }
     requests.add('POST /account/delete');
     user = null;
+    return true;
   }
 }

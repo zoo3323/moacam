@@ -74,6 +74,25 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  Future<void> google() async {
+    setState(() {
+      busy = true;
+      error = notice = '';
+    });
+    try {
+      await widget.api.setBase(server.text);
+      if (await widget.api.signInWithGoogle()) widget.onDone();
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => error = e is FirebaseAuthException ? authText(e) : errorText(e),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
@@ -213,6 +232,13 @@ class _LoginPageState extends State<LoginPage> {
                         : '로그인',
                   ),
                 ),
+                if (!reset) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton(
+                    onPressed: busy ? null : google,
+                    child: const Text('Google 계정으로 계속하기'),
+                  ),
+                ],
                 const SizedBox(height: 4),
                 if (!register && !reset)
                   TextButton(

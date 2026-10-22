@@ -163,7 +163,8 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 }
 
-/// 계정 삭제 확인. 지워지는 것을 알리고 비밀번호로 본인인지 확인한 뒤 지운다.
+/// 계정 삭제 확인. 지워지는 것을 알리고 본인인지 확인한 뒤 지운다.
+/// 비밀번호로 가입했으면 비밀번호를, 구글로만 가입했으면 구글 계정을 다시 고르게 한다.
 class _DeleteAccountDialog extends StatefulWidget {
   const _DeleteAccountDialog({required this.api});
   final Api api;
@@ -181,8 +182,10 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
     super.dispose();
   }
 
+  late final bool usesPassword = widget.api.usesPassword;
+
   Future<void> submit() async {
-    if (password.text.isEmpty) {
+    if (usesPassword && password.text.isEmpty) {
       setState(() => error = '비밀번호를 입력해 주세요.');
       return;
     }
@@ -191,8 +194,13 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
       error = '';
     });
     try {
-      await widget.api.deleteAccount(password.text);
-      if (mounted) Navigator.pop(context, true);
+      final deleted = await widget.api.deleteAccount(password.text);
+      if (!mounted) return;
+      if (deleted) {
+        Navigator.pop(context, true);
+      } else {
+        setState(() => busy = false);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -215,18 +223,26 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
             '내 집을 함께 보던 가족도 더는 볼 수 없어요.',
           ),
           const SizedBox(height: 16),
-          TextField(
-            controller: password,
-            obscureText: true,
-            autofocus: true,
-            enabled: !busy,
-            decoration: InputDecoration(
-              labelText: '비밀번호',
-              errorText: error.isEmpty ? null : error,
-              errorMaxLines: 3,
-            ),
-            onSubmitted: (_) => submit(),
-          ),
+          if (usesPassword)
+            TextField(
+              controller: password,
+              obscureText: true,
+              autofocus: true,
+              enabled: !busy,
+              decoration: InputDecoration(
+                labelText: '비밀번호',
+                errorText: error.isEmpty ? null : error,
+                errorMaxLines: 3,
+              ),
+              onSubmitted: (_) => submit(),
+            )
+          else ...[
+            const Text('삭제를 누르면 본인 확인을 위해 구글 계정을 한 번 더 골라요.'),
+            if (error.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              ErrorText(error),
+            ],
+          ],
         ],
       ),
     ),

@@ -1638,6 +1638,10 @@ svg {
   margin: 14px 0 0 -2px;
 }
 
+.auth-google {
+  margin-top: 10px;
+}
+
 /* ---------- 촬영 페이지 ---------- */
 
 .capture-shell {

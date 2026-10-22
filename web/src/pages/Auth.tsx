@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { browserPopupRedirectResolver, createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut } from 'firebase/auth';
 import { api } from '../api';
-import { auth, authMessage } from '../firebase';
+import { auth, authMessage, closedPopup, google } from '../firebase';
 import { Button, ErrorText, Field, Logo } from '../ui';
 
 /** 가입할 때 적은 이름. 이메일 인증을 마친 뒤 서버에 집을 만들 때 쓴다. */
@@ -69,6 +69,21 @@ export function Auth() {
       setBusy(false);
     }
   }
+  // 구글로 로그인한다. 처음이면 구글 계정 이름으로 내 집을 만든다(App이 pendingName을 쓴다).
+  async function withGoogle() {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const { user } = await signInWithPopup(auth, google, browserPopupRedirectResolver);
+      const name = user.displayName?.trim().slice(0, 30);
+      if (name) pendingName.set(name);
+    } catch (e) {
+      if (!closedPopup(e)) setError(authMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const switchTo = (next: typeof mode) => {
     setMode(next);
     setError('');
@@ -106,6 +121,11 @@ export function Auth() {
           {busy ? '연결 중…' : { login: '로그인', register: '계정 만들기', reset: '메일 보내기' }[mode]}
         </Button>
       </form>
+      {mode !== 'reset' && (
+        <Button variant="line" wide className="auth-google" disabled={busy} onClick={() => void withGoogle()}>
+          Google 계정으로 계속하기
+        </Button>
+      )}
       {mode === 'login' && (
         <Button variant="text" className="auth-switch" onClick={() => switchTo('reset')}>
           비밀번호를 잊었어요

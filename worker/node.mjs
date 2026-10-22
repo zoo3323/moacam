@@ -13,7 +13,7 @@ import { firebaseVerifier } from './src/auth.js';
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.otf': 'font/otf', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json' };
 // web/public/_headers와 같은 보안 헤더(Cloudflare는 그 파일을 읽는다).
-const pageHeaders = { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; frame-ancestors 'none'",
+const pageHeaders = { 'Content-Security-Policy': "default-src 'self'; script-src 'self' https://apis.google.com; frame-src https://moacam-45a47.firebaseapp.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
 export async function startServer(options = {}) {

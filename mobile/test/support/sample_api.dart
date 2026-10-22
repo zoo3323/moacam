@@ -16,6 +16,10 @@ class SampleApi extends Api {
   /// 받은 요청을 `POST /cameras` 꼴로 적어 둔다.
   final requests = <String>[];
 
+  // 시험 계정은 비밀번호로 가입한 것으로 친다(Firebase 없이).
+  @override
+  bool get usesPassword => true;
+
   // Firebase 없이 로그아웃한다.
   @override
   Future<void> signOut() async {
