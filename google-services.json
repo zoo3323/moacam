@@ -12,7 +12,36 @@
           "package_name": "dev.njkim.moacam"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "104061644020-heu1o37cds56an5gaer3lf6n919786od.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "dev.njkim.moacam",
+            "certificate_hash": "dc8a7269aeaa28b2157d37babfb0d30e0b74e401"
+          }
+        },
+        {
+          "client_id": "104061644020-l77mgc2qio2qatfp0e7t0fmumu2upj89.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "dev.njkim.moacam",
+            "certificate_hash": "ee823410a6a5cec8548af09f9e4578d8ba2d87f6"
+          }
+        },
+        {
+          "client_id": "104061644020-tc2m5mpqd4aa8o2nec9g6v3bvkg90h1r.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "dev.njkim.moacam",
+            "certificate_hash": "4a619b441d1fe5c987608faf08a9b16e28453086"
+          }
+        },
+        {
+          "client_id": "104061644020-ob2u1qhuu8s3eghv6ou8hjr0qtdps5jh.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDp4xX3CBo2rrOaqgnIxrMDQnpEXD0kqt8"
@@ -20,7 +49,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "104061644020-ob2u1qhuu8s3eghv6ou8hjr0qtdps5jh.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
