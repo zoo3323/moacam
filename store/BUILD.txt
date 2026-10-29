@@ -1,0 +1,6 @@
+버전 0.3.0 (5)
+커밋 2bb1fdb
+빌드 2026-10-23 02:29
+서명 SHA-256 6C:D0:6A:BE:79:B5:31:56:98:79:FD:3B:6C:F6:D4:FB:14:AF:58:F6:CC:D3:FE:42:9F:45:F7:3E:5B:BB:D5:FE
+빌드 옵션 --dart-define=MOACAM_GOOGLE_CLIENT_ID=(웹 OAuth 클라이언트)
+af567e25ec7d18567d73501bdf2461f33dc43f1ffea178c6226e3212b4d653bd  moacam-0.3.0-5.aab

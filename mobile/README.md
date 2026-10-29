@@ -11,10 +11,10 @@ flutter build apk --release --target-platform android-arm64 \
 
 서버 주소는 로그인 화면에서도 변경할 수 있다. release 빌드는 HTTPS가 필요하다. 업로드 키를 넘기지 않은 release APK는 개발용 키로 서명된다(폰에 직접 설치하는 용도).
 
-플레이에 올릴 AAB는 업로드 키로만 만든다(키 없이 `bundleRelease`를 돌리면 멈춘다). 키는 저장소 밖 `../play-store/moacam/upload-key/moacam-upload.jks`(별칭 `moacam-upload`), 비밀번호는 맥 키체인 항목 `moacam-upload`에 있다.
+플레이에 올릴 AAB는 업로드 키로만 만든다(키 없이 `bundleRelease`를 돌리면 멈춘다). 키는 저장소 밖 `~/Desktop/njkim/KEY/앱서명키/moacam-upload.jks`(별칭 `moacam-upload`), 비밀번호는 맥 키체인 항목 `moacam-upload`에 있다.
 
 ```sh
-MOACAM_KEYSTORE_PATH=$PWD/../../play-store/moacam/upload-key/moacam-upload.jks \
+MOACAM_KEYSTORE_PATH=$HOME/Desktop/njkim/KEY/앱서명키/moacam-upload.jks \
 MOACAM_KEY_ALIAS=moacam-upload \
 MOACAM_KEYSTORE_PASSWORD="$(security find-generic-password -s moacam-upload -a moacam -w)" \
 flutter build appbundle --release
