@@ -362,3 +362,52 @@ test('history older than 90 days is dropped when new history is written', async 
     assert.deepEqual(events.map(e => e.detail), ['부엌']);
   } finally { await f.close(); }
 });
+
+test('on-device AI alerts reach permitted family live, are rate limited, described, acknowledged, and follow camera AI settings', async () => {
+  const described = [];
+  const f = await fixture({ alertCooldownMs: 60000, describe: async (jpeg, kind, label) => { described.push(kind); return `${label}: 바닥에 사람이 누워 있음. 즉시 확인 필요`; } });
+  try {
+    const owner = await f.register('owner@example.com');
+    const living = await f.paired(owner, '거실'), room = await f.paired(owner, '안방');
+    const allowed = await join(f, owner, 'kid@example.com', [{ cameraId: living.cameraId, video: true, audio: false, control: false }]);
+    const blind = await join(f, owner, 'other@example.com', [{ cameraId: room.cameraId, video: true, audio: false, control: false }]);
+    const me = await f.api('/device/me', 'GET', null, null, { Authorization: `Bearer ${living.device}` });
+    assert.equal(me.body.ai.enabled, true); assert.equal(me.body.ai.fall, true);
+    const camera = await f.ws(living.device, true); assert.equal(camera.messages.find(m => m.type === 'ready').ai.enabled, true);
+    const ownerSocket = await f.ws(owner), kidSocket = await f.ws(allowed), otherSocket = await f.ws(blind);
+    camera.send(JSON.stringify({ type: 'alert', alert: { kind: 'fall', confidence: 0.91, detail: '급격한 하강 후 1.2초 이상 누운 자세', snapshot: Buffer.from('jpeg').toString('base64') } }));
+    await waitFor(() => kidSocket.messages.filter(m => m.type === 'alert').some(m => m.alert.summary));
+    const live = kidSocket.messages.filter(m => m.type === 'alert');
+    assert.equal(live[0].alert.kind, 'fall'); assert.equal(live[0].alert.level, 'critical'); assert.equal(live[0].alert.label, '낙상 의심'); assert.equal(live[0].alert.cameraName, '거실');
+    assert.match(live.at(-1).alert.summary, /즉시 확인/); assert.deepEqual(described, ['fall']);
+    await waitFor(() => ownerSocket.messages.some(m => m.type === 'alert'));
+    assert.equal(otherSocket.messages.filter(m => m.type === 'alert').length, 0, '볼 수 없는 카메라의 알림은 받지 않는다');
+    // 같은 종류는 쉬는 시간 동안 다시 적지 않는다. 다른 종류는 적는다.
+    camera.send(JSON.stringify({ type: 'alert', alert: { kind: 'fall', confidence: 0.8, detail: '다시' } }));
+    camera.send(JSON.stringify({ type: 'alert', alert: { kind: 'pet-barking', confidence: 0.7, detail: '짖음 40초 지속' } }));
+    await waitFor(() => kidSocket.messages.some(m => m.type === 'alert' && m.alert.kind === 'pet-barking'));
+    const list = await f.api('/alerts', 'GET', null, allowed); assert.equal(list.status, 200);
+    assert.deepEqual(list.body.map(a => a.kind), ['pet-barking', 'fall']);
+    assert.equal((await f.api('/alerts', 'GET', null, blind)).body.length, 0);
+    assert.equal((await f.api('/cameras', 'GET', null, owner)).body.find(c => c.id === living.cameraId).alerts, 2);
+    // 사진은 어디에도 남지 않는다.
+    assert.ok(!JSON.stringify(list.body).includes(Buffer.from('jpeg').toString('base64')));
+    const ack = await f.api(`/alerts/${list.body[1].id}/ack`, 'POST', {}, allowed); assert.equal(ack.status, 200); assert.equal(ack.body.ackName, 'kid');
+    await waitFor(() => ownerSocket.messages.some(m => m.type === 'alert' && m.alert.ackName === 'kid'));
+    assert.equal((await f.api(`/alerts/${list.body[1].id}/ack`, 'POST', {}, blind)).status, 404);
+    // 설정: 가족은 못 바꾸고, 관리자가 끄면 카메라에 바로 가고 이후 알림은 적지 않는다.
+    assert.equal((await f.api(`/cameras/${living.cameraId}/ai`, 'PATCH', { enabled: false }, allowed)).status, 403);
+    const off = await f.api(`/cameras/${living.cameraId}/ai`, 'PATCH', { enabled: false, inactivityMin: 10 }, owner); assert.equal(off.status, 200);
+    assert.equal(off.body.ai.inactivityMin, 10); assert.equal(off.body.ai.fall, true);
+    await waitFor(() => camera.messages.some(m => m.type === 'ai-config' && m.ai.enabled === false));
+    assert.equal((await f.api(`/cameras/${living.cameraId}/ai`, 'PATCH', { inactivityMin: 0 }, owner)).status, 400);
+    camera.send(JSON.stringify({ type: 'alert', alert: { kind: 'distress-sound', confidence: 0.9 } }));
+    camera.send(JSON.stringify({ type: 'alert', alert: { kind: 'bogus', confidence: 0.9 } }));
+    await waitFor(() => camera.messages.some(m => m.type === 'error'));
+    assert.equal((await f.api('/alerts', 'GET', null, owner)).body.length, 2);
+    // 뷰어는 알림을 보낼 수 없다.
+    ownerSocket.send(JSON.stringify({ type: 'alert', alert: { kind: 'fall', confidence: 1 } }));
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal((await f.api('/alerts', 'GET', null, owner)).body.length, 2);
+  } finally { await f.close(); }
+});

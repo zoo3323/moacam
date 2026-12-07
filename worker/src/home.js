@@ -30,9 +30,38 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,home_id TEXT NOT NULL,actor TEXT NOT NULL,actor_name TEXT,event TEXT NOT NULL,detail TEXT NOT NULL,time INTEGER NOT NULL)',
   // 웹소켓 입장권(30초 일회용)과 진행 중인 시청. 서버가 쉬었다 깨어나도 이어지도록 메모리가 아니라 DB에 둔다.
   'CREATE TABLE IF NOT EXISTS tickets(token TEXT PRIMARY KEY,identity TEXT NOT NULL,expires INTEGER NOT NULL)',
+  // AI 안전 알림. 카메라 기기 안에서 AI가 감지한 일(낙상 의심·장시간 무동작·위험 소리·반려동물 이상행동)을 적는다.
+  // 영상과 사진은 보관하지 않는다. 사진은 생성형 AI 상황 설명에만 잠깐 쓰고 버린다.
+  'CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,home_id TEXT NOT NULL,camera_id TEXT NOT NULL,camera_name TEXT NOT NULL,kind TEXT NOT NULL,level TEXT NOT NULL,confidence REAL NOT NULL,detail TEXT NOT NULL,summary TEXT,time INTEGER NOT NULL,ack_name TEXT,ack_at INTEGER)',
   'CREATE TABLE IF NOT EXISTS watches(id TEXT PRIMARY KEY,sid TEXT NOT NULL,source_sid TEXT NOT NULL,camera_id TEXT NOT NULL,user_id TEXT NOT NULL,home_id TEXT NOT NULL,permissions TEXT NOT NULL,check_at INTEGER NOT NULL,asked INTEGER NOT NULL)',
 ];
-const HOME_TABLES = ['cameras', 'members', 'grants', 'invites', 'audit', 'watches'];
+const HOME_TABLES = ['cameras', 'members', 'grants', 'invites', 'audit', 'watches', 'alerts'];
+
+// ── AI 안전 감지 ──
+// 감지는 카메라 기기 안에서 돈다(영상이 집 밖으로 나가지 않는다). 서버는 설정을 나눠 주고, 알림을 받아 적고, 가족에게 바로 알린다.
+export const ALERT_KINDS = {
+  fall: { level: 'critical', label: '낙상 의심' },
+  'no-motion': { level: 'critical', label: '장시간 움직임 없음' },
+  'distress-sound': { level: 'critical', label: '비명·도움 요청 소리' },
+  'impact-sound': { level: 'warning', label: '충격·파손 소리' },
+  night: { level: 'warning', label: '야간 이상 활동' },
+  'pet-restless': { level: 'warning', label: '반려동물 불안 행동' },
+  'pet-barking': { level: 'warning', label: '반려동물 지속 짖음·울음' },
+  'pet-inactive': { level: 'warning', label: '반려동물 장시간 무반응' },
+  test: { level: 'info', label: '감지 시험' },
+};
+export const defaultAi = { enabled: true, fall: true, inactivity: true, inactivityMin: 30, night: true, nightStart: 0, nightEnd: 5, pet: true, sound: true, describe: true };
+const aiSchema = z.object({
+  enabled: z.boolean(), fall: z.boolean(), inactivity: z.boolean(), inactivityMin: z.number().int().min(1).max(720),
+  night: z.boolean(), nightStart: z.number().int().min(0).max(23), nightEnd: z.number().int().min(0).max(23),
+  pet: z.boolean(), sound: z.boolean(), describe: z.boolean(),
+});
+const alertSchema = z.object({
+  kind: z.enum(Object.keys(ALERT_KINDS)), confidence: z.number().min(0).max(1), detail: z.string().trim().max(160).default(''),
+  // 생성형 AI 상황 설명용 사진 한 장(JPEG base64). 서버는 저장하지 않는다.
+  snapshot: z.string().max(400000).regex(/^[A-Za-z0-9+/=]+$/).optional(),
+});
+const aiOf = camera => ({ ...defaultAi, ...JSON.parse(camera.ai || '{}') });
 
 export const defaultLimits = { cameras: 4, members: 6, viewersPerCamera: 3, viewersPerHome: 5, watchMs: 30 * 60000, answerMs: 60000 };
 
@@ -50,7 +79,12 @@ export function createHome(options) {
   const limits = { ...defaultLimits, ...Object.fromEntries(Object.entries(options.limits || {}).filter(([, v]) => v)) };
   const liveWindow = options.liveWindowMs ?? 75000, sweep = options.sweepMs ?? 60000, persistEvery = options.persistMs ?? 5 * 60000;
   const iceServers = options.iceServers || (async () => [{ urls: 'stun:stun.cloudflare.com:3478' }]);
+  // describe(jpegBase64, kind) → 한국어 상황 설명 한 줄. 생성형 AI 키가 있을 때만 넣어 준다.
+  const describe = options.describe || null;
+  const alertCooldown = options.alertCooldownMs ?? 3 * 60000, alertsPerHour = options.alertsPerHour ?? 30;
   for (const statement of SCHEMA) db.run(statement);
+  // 예전 집 객체에는 cameras.ai 칸이 없다. 있으면 그대로 둔다.
+  try { db.run("ALTER TABLE cameras ADD COLUMN ai TEXT NOT NULL DEFAULT '{}'"); } catch { /* 이미 있음 */ }
 
   const all = (sql, ...args) => db.all(sql, ...args);
   const get = (sql, ...args) => db.all(sql, ...args)[0];
@@ -120,6 +154,35 @@ export function createHome(options) {
     closeWatches(cameraId, reason);
     for (const x of live()) if (x.m.kind === 'camera' && x.m.cameraId === cameraId) { send(x.ws, { type: 'revoked', reason }); sockets.close(x.ws, 4003, 'device revoked'); }
   }
+  // 이 집에서 앱·웹을 열어 둔 사람 중 그 카메라를 볼 수 있는 사람에게 보낸다.
+  function broadcast(homeId, cameraId, value) {
+    for (const x of live()) {
+      if (x.m.kind !== 'viewer' || x.m.homeId !== homeId) continue;
+      const p = scope(homeId, x.m.userId, cameraId);
+      if (p && (p.video || p.audio)) send(x.ws, value);
+    }
+  }
+  async function raise(m, input) {
+    const camera = get('SELECT id,name,ai FROM cameras WHERE id=?', m.cameraId); if (!camera) return;
+    const ai = aiOf(camera); if (!ai.enabled && input.kind !== 'test') return;
+    const at = now(), kind = ALERT_KINDS[input.kind];
+    const recent = get('SELECT max(time) AS t FROM alerts WHERE camera_id=? AND kind=?', camera.id, input.kind).t || 0;
+    if (input.kind !== 'test' && at - recent < alertCooldown) return;
+    if (get('SELECT count(*) AS n FROM alerts WHERE camera_id=? AND time>?', camera.id, at - 3600000).n >= alertsPerHour) return;
+    run('DELETE FROM alerts WHERE home_id=? AND time<?', m.homeId, at - auditDays * 86400000);
+    run('INSERT INTO alerts(home_id,camera_id,camera_name,kind,level,confidence,detail,time) VALUES(?,?,?,?,?,?,?,?)', m.homeId, camera.id, camera.name, input.kind, kind.level, input.confidence, input.detail, at);
+    const id = get('SELECT last_insert_rowid() AS id').id;
+    const row = () => get('SELECT * FROM alerts WHERE id=?', id);
+    const shape = a => ({ id: a.id, cameraId: a.camera_id, cameraName: a.camera_name, kind: a.kind, level: a.level, label: ALERT_KINDS[a.kind]?.label || a.kind,
+      confidence: a.confidence, detail: a.detail, summary: a.summary, time: a.time, ackName: a.ack_name, ackAt: a.ack_at });
+    broadcast(m.homeId, camera.id, { type: 'alert', alert: shape(row()) });
+    if (describe && ai.describe && input.snapshot) {
+      try {
+        const summary = String(await describe(input.snapshot, input.kind, kind.label) || '').trim().slice(0, 200);
+        if (summary && get('SELECT 1 FROM alerts WHERE id=?', id)) { run('UPDATE alerts SET summary=? WHERE id=?', summary, id); broadcast(m.homeId, camera.id, { type: 'alert', alert: shape(row()) }); }
+      } catch (error) { console.error('describe failed:', error?.message); }
+    }
+  }
   function reschedule() {
     const rows = all('SELECT check_at,asked FROM watches');
     if (!rows.length) return;
@@ -148,6 +211,7 @@ export function createHome(options) {
       const permissions = scope(ctx.homeId, ctx.user.id, c.id), source = sourceOf(c.id), isOnline = online(source);
       return { id: c.id, name: c.name, kind: c.kind, permissions, online: isOnline, lastSeen: isOnline ? activity(source) : c.last_seen,
         status: statusOf(c, source), viewers: get('SELECT count(*) AS n FROM watches WHERE camera_id=?', c.id).n,
+        ai: aiOf(c), alerts: get('SELECT count(*) AS n FROM alerts WHERE camera_id=? AND ack_at IS NULL AND time>?', c.id, now() - 86400000).n,
         pending: managers.includes(ctx.role) ? get("SELECT id,agent,phase FROM pairings WHERE camera_id=? AND phase='claimed' AND expires>?", c.id, now()) || null : null };
     }).filter(c => managers.includes(ctx.role) || c.permissions.video || c.permissions.audio || c.permissions.control);
     return { body: cameras };
@@ -199,11 +263,43 @@ export function createHome(options) {
     transaction(() => { run('DELETE FROM devices WHERE camera_id=?', pair.camera_id); run('INSERT INTO devices VALUES(?,?)', digest, pair.camera_id); run("UPDATE pairings SET phase='completed',claim=NULL WHERE id=?", pair.id); });
     return { body: { credential, cameraId: pair.camera_id }, cookies: [cookie('moacam_device', credential, '/api/device', 365 * 86400), cookie('moacam_claim', '', '/api/device', 0)] };
   });
-  on('GET /device/me', async ({ call }) => { const device = await deviceFrom(call); return { body: get('SELECT id,name,kind FROM cameras WHERE id=?', device.camera_id) }; });
+  on('GET /device/me', async ({ call }) => {
+    const device = await deviceFrom(call); const camera = get('SELECT id,name,kind,ai FROM cameras WHERE id=?', device.camera_id);
+    return { body: { id: camera.id, name: camera.name, kind: camera.kind, ai: aiOf(camera) } };
+  });
+  // 카메라별 AI 감지 설정. 관리자만 바꾸고, 켜져 있는 카메라 기기에 바로 보낸다.
+  on('PATCH /cameras/:id/ai', ({ call, params, body }) => {
+    const ctx = managerial(context(call)); const camera = cameraFor(ctx, params.id);
+    const ai = aiSchema.parse({ ...aiOf(camera), ...body });
+    run('UPDATE cameras SET ai=? WHERE id=?', JSON.stringify(ai), camera.id);
+    send(sourceOf(camera.id)?.ws, { type: 'ai-config', ai });
+    audit(ctx.homeId, ctx.user.id, 'camera.ai', `${camera.name} · ${ai.enabled ? 'AI 감지 켬' : 'AI 감지 끔'}`);
+    return { body: { ai } };
+  });
+  // AI 안전 알림 목록. 그 카메라의 영상을 볼 수 있는 사람에게만 보여 준다.
+  const canSee = (ctx, cameraId) => { const p = scope(ctx.homeId, ctx.user.id, cameraId); return !!p && (p.video || p.audio); };
+  const alertRow = a => ({ id: a.id, cameraId: a.camera_id, cameraName: a.camera_name, kind: a.kind, level: a.level, label: ALERT_KINDS[a.kind]?.label || a.kind,
+    confidence: a.confidence, detail: a.detail, summary: a.summary, time: a.time, ackName: a.ack_name, ackAt: a.ack_at });
+  on('GET /alerts', ({ call }) => {
+    const ctx = context(call);
+    run('DELETE FROM alerts WHERE home_id=? AND time<?', ctx.homeId, now() - auditDays * 86400000);
+    return { body: all('SELECT * FROM alerts WHERE home_id=? ORDER BY id DESC LIMIT 100', ctx.homeId).filter(a => canSee(ctx, a.camera_id)).slice(0, 50).map(alertRow) };
+  });
+  on('POST /alerts/:id/ack', ({ call, params }) => {
+    const ctx = context(call);
+    const alert = get('SELECT * FROM alerts WHERE id=? AND home_id=?', Number(params.id), ctx.homeId);
+    if (!alert || !canSee(ctx, alert.camera_id)) throw fail(404, '알림을 찾을 수 없어요.');
+    if (!alert.ack_at) {
+      const name = get('SELECT name FROM members WHERE home_id=? AND user_id=?', ctx.homeId, ctx.user.id)?.name || '가족';
+      run('UPDATE alerts SET ack_name=?,ack_at=? WHERE id=?', name, now(), alert.id);
+      broadcast(ctx.homeId, alert.camera_id, { type: 'alert', alert: alertRow(get('SELECT * FROM alerts WHERE id=?', alert.id)) });
+    }
+    return { body: alertRow(get('SELECT * FROM alerts WHERE id=?', alert.id)) };
+  });
   on('DELETE /cameras/:id', ({ call, params }) => {
     const ctx = managerial(context(call)); const camera = cameraFor(ctx, params.id);
     disconnectCamera(camera.id, '관리자가 카메라 연결을 해제했어요.');
-    transaction(() => { for (const table of ['devices', 'pairings', 'grants']) run(`DELETE FROM ${table} WHERE camera_id=?`, camera.id); run('DELETE FROM cameras WHERE id=?', camera.id); });
+    transaction(() => { for (const table of ['devices', 'pairings', 'grants', 'alerts']) run(`DELETE FROM ${table} WHERE camera_id=?`, camera.id); run('DELETE FROM cameras WHERE id=?', camera.id); });
     audit(ctx.homeId, ctx.user.id, 'camera.deleted', camera.name); return { body: { ok: true } };
   });
   on('PATCH /cameras/:id', ({ call, params, body }) => {
@@ -354,7 +450,7 @@ export function createHome(options) {
     if (m.kind === 'camera') {
       closeWatches(m.cameraId, '카메라가 다시 연결됐어요.');
       for (const x of live()) if (x.m.kind === 'camera' && x.m.cameraId === m.cameraId && x.m.sid !== m.sid) { send(x.ws, { type: 'revoked', reason: '카메라가 다시 연결됐어요.' }); sockets.close(x.ws, 4003, 'device revoked'); }
-      send(ws, { type: 'ready', cameraId: m.cameraId });
+      send(ws, { type: 'ready', cameraId: m.cameraId, ai: aiOf(get('SELECT ai FROM cameras WHERE id=?', m.cameraId) || {}) });
     } else send(ws, { type: 'ready', viewerId: crypto.randomUUID() });
   }
   const budgets = new Map();
@@ -384,6 +480,8 @@ export function createHome(options) {
           }
           sockets.setMeta(ws, next);
           if (!status.capturing) closeWatches(m.cameraId, '카메라 촬영이 중지됐어요.');
+        } else if (message.type === 'alert') {
+          return raise(m, alertSchema.parse(message.alert)).catch(error => console.error('alert failed:', error?.message));
         } else if (message.type === 'signal') {
           const watch = get('SELECT * FROM watches WHERE id=?', String(message.viewerId));
           if (!watch || watch.camera_id !== m.cameraId || watch.source_sid !== m.sid) throw fail(403, '허용되지 않은 영상 연결이에요.');

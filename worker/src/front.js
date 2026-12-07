@@ -8,7 +8,7 @@ import { fail, unwrap, homeOf, messages } from './common.js';
 
 const HOME_ROUTES = [
   'GET /cameras', 'POST /cameras', 'POST /cameras/:id/pairing', 'POST /pairings/:id/approve', 'DELETE /cameras/:id', 'PATCH /cameras/:id',
-  'POST /cameras/:id/stop', 'GET /members', 'POST /invites', 'PATCH /members/:id', 'DELETE /members/:id', 'GET /audit', 'POST /rtc/ticket',
+  'POST /cameras/:id/stop', 'PATCH /cameras/:id/ai', 'GET /alerts', 'POST /alerts/:id/ack', 'GET /members', 'POST /invites', 'PATCH /members/:id', 'DELETE /members/:id', 'GET /audit', 'POST /rtc/ticket',
 ];
 const cookies = request => Object.fromEntries((request.headers.get('cookie') || '').split(';').map(x => x.trim().split('=')).filter(x => x.length === 2));
 const bearer = request => { const value = request.headers.get('authorization') || ''; return value.startsWith('Bearer ') ? value.slice(7) : null; };
@@ -56,7 +56,7 @@ export function createFront(options) {
     const [method, pattern] = key.split(' ');
     routes.push({ key, method, re: new RegExp(`^/api${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), fn });
   };
-  on('GET /health', () => ({ body: { ok: true, version: '0.3.0' } }));
+  on('GET /health', () => ({ body: { ok: true, version: '0.4.0' } }));
   on('POST /account', async ({ request, body }) => {
     throttle(request, 'auth', 30, 15 * 60000);
     const { user } = await signedIn(request);

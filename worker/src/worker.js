@@ -32,6 +32,25 @@ async function cloudflareIce(env) {
   };
 }
 
+// 생성형 AI 상황 설명. AI 감지 알림에 붙은 사진 한 장을 보고 한국어 한 줄로 설명한다. 사진은 저장하지 않는다.
+// OPENAI_API_KEY가 있을 때만 켠다(없으면 감지 알림만 간다).
+function openaiDescriber(env) {
+  if (!env.OPENAI_API_KEY) return null;
+  const model = env.OPENAI_VISION_MODEL || 'gpt-4.1-mini';
+  return async (jpeg, kind, label) => {
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: 120, temperature: 0.2, messages: [
+        { role: 'system', content: '너는 독거 어르신과 반려동물을 지켜보는 홈캠의 안전 보조원이다. 사진 한 장을 보고 보호자가 바로 판단할 수 있게 한국어 한 문장(60자 이내)으로 상황을 설명한다. 사람 얼굴이나 신원은 추측하지 않는다. 보이지 않는 것은 단정하지 않는다. 위험해 보이면 "즉시 확인 필요"로 끝낸다.' },
+        { role: 'user', content: [{ type: 'text', text: `기기 AI가 '${label}'(${kind})을 감지했다. 사진 속 상황을 설명해 줘.` }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg}`, detail: 'low' } }] },
+      ] }),
+    });
+    if (!response.ok) throw new Error(`openai ${response.status}`);
+    const data = await response.json();
+    return data.choices?.[0]?.message?.content || '';
+  };
+}
+
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -48,7 +67,7 @@ export class Hub extends DurableObject {
         },
         schedule: at => ctx.storage.setAlarm(at),
         notify: (userId, homeId, role) => personOf(env, userId).sync({ homeId, role }),
-        iceServers, publicUrl: env.PUBLIC_URL,
+        iceServers, publicUrl: env.PUBLIC_URL, describe: openaiDescriber(env),
         limits: { cameras: number(env.MAX_CAMERAS_PER_HOME), members: number(env.MAX_MEMBERS_PER_HOME), viewersPerCamera: number(env.MAX_VIEWERS_PER_CAMERA),
           viewersPerHome: number(env.MAX_VIEWERS_PER_HOME), watchMs: number(env.WATCH_CHECK_MS), answerMs: number(env.WATCH_ANSWER_MS) },
       });
@@ -69,7 +88,7 @@ export class Hub extends DurableObject {
     this.home.opened(server);
     return new Response(null, { status: 101, webSocket: client });
   }
-  async webSocketMessage(ws, message) { await this.ready; this.home.message(ws, message); }
+  async webSocketMessage(ws, message) { await this.ready; await this.home.message(ws, message); }
   async webSocketClose(ws) { await this.ready; this.home.closed(ws); }
   async webSocketError(ws) { await this.ready; this.home.closed(ws); }
   async alarm() { await this.ready; this.home.tick(); }
