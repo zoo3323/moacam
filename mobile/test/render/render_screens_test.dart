@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:moacam/api.dart';
 import 'package:moacam/models.dart';
+import 'package:moacam/screens/alerts.dart';
 import 'package:moacam/screens/family.dart';
 import 'package:moacam/screens/home.dart';
 import 'package:moacam/screens/login.dart';
@@ -63,6 +64,7 @@ void main() {
     String name,
     Widget page, {
     Size? wide,
+    Future<void> Function()? then,
   }) async {
     final size = wide ?? phone;
     await tester.binding.setSurfaceSize(size);
@@ -88,6 +90,11 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
+    if (then != null) {
+      await then();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
     final render =
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     await tester.runAsync(() async {
@@ -203,5 +210,89 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(leave, isNotNull);
     expect(Camera.fromJson, isNotNull);
+  });
+
+  // 발표 자료용: 0.4.0 AI 안전 감지 화면.
+  //   MOA_RENDER_OUT=<폴더> flutter test test/render/render_screens_test.dart --plain-name 'AI 화면'
+  testWidgets('AI 화면 그림 뽑기', skip: out == null, (tester) async {
+    await tester.runAsync(loadFonts);
+    Directory(out!).createSync(recursive: true);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMessageHandler(
+      'dev.flutter.pigeon.wakelock_plus_platform_interface.WakelockPlusApi.toggle',
+      (_) async => const StandardMessageCodec().encodeMessage(<Object?>[]),
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (_) async => null,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dev.njkim.moacam/device'),
+      (call) async => call.method == 'powerState'
+          ? {'battery': 94, 'charging': true, 'display': 'on', 'wakeLock': false}
+          : null,
+    );
+    final api = SampleApi(ai: true);
+    final store = await ready(tester, api);
+    await tester.runAsync(store.loadAlerts);
+    store.banner = store.alerts.first;
+
+    await shot(
+      tester,
+      'app-01-list',
+      HomeShell(api: api, onLogout: () {}, store: store),
+    );
+    await shot(
+      tester,
+      'app-02-alerts',
+      HomeShell(api: api, onLogout: () {}, store: store),
+      then: () async {
+        store.banner = null;
+        await tester.tap(find.text('AI 알림').last);
+      },
+    );
+    final frame = MemoryImage(
+      File('test/render/demo-frame.jpg').readAsBytesSync(),
+    );
+    await shot(
+      tester,
+      'app-03-camera',
+      SourcePage(
+        api: api,
+        store: store,
+        preview: SourcePreview(
+          name: '거실',
+          cameraId: 'c1',
+          image: frame,
+          viewers: 1,
+          lastKind: 'fall',
+          lastAt: DateTime(2026, 12, 7, 16, 59),
+        ),
+      ),
+      then: () async {
+        await tester.runAsync(() async {
+          final context = tester.element(find.byType(SourcePage));
+          await precacheImage(frame, context);
+        });
+      },
+    );
+    await shot(
+      tester,
+      'app-04-settings',
+      WatchPage(api: api, store: store, cameraId: 'c1', colorIndex: 0),
+      then: () async {
+        await tester.tap(find.text('기기 관리').first);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.ensureVisible(find.byType(AiSettingsPanel));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.drag(
+          find.byType(Scrollable).first,
+          const Offset(0, 90),
+        );
+      },
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 }

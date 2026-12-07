@@ -15,14 +15,46 @@ import '../ui/widgets.dart';
 
 /// 이 폰을 카메라로 쓰는 화면. 사람이 직접 시작해야 촬영한다.
 class SourcePage extends StatefulWidget {
-  const SourcePage({super.key, required this.api, required this.store});
+  const SourcePage({
+    super.key,
+    required this.api,
+    required this.store,
+    this.preview,
+  });
   final Api api;
   final HomeStore store;
+
+  /// 화면 그림 뽑기용. 주면 실제 카메라 없이 촬영 중인 모습으로 그린다.
+  @visibleForTesting
+  final SourcePreview? preview;
   @override
   State<SourcePage> createState() => _SourcePageState();
 }
 
+/// 화면 그림 뽑기에서 쓰는 '촬영 중' 모습.
+@visibleForTesting
+class SourcePreview {
+  const SourcePreview({
+    required this.name,
+    this.cameraId,
+    this.image,
+    this.viewers = 1,
+    this.seesPerson = true,
+    this.seesPet = false,
+    this.lastKind,
+    this.lastAt,
+  });
+  final String name;
+  final String? cameraId;
+  final ImageProvider? image;
+  final int viewers;
+  final bool seesPerson, seesPet;
+  final String? lastKind;
+  final DateTime? lastAt;
+}
+
 class _SourcePageState extends State<SourcePage> {
+  bool get _running => widget.preview != null || link.running;
   late final link = RtcLink(widget.api);
   late final guard = SafetyGuard(
     track: () {
@@ -49,6 +81,12 @@ class _SourcePageState extends State<SourcePage> {
   @override
   void initState() {
     super.initState();
+    final p = widget.preview;
+    if (p != null) {
+      registered = true;
+      name.text = p.name;
+      cameraId = p.cameraId;
+    }
     link.onStream = (stream) {
       renderer?.srcObject = stream;
       if (mounted) setState(() {});
@@ -211,11 +249,11 @@ class _SourcePageState extends State<SourcePage> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !link.running,
+    canPop: !_running,
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) confirmLeave();
     },
-    child: dim && link.running ? _dimmed() : _page(context),
+    child: dim && _running ? _dimmed() : _page(context),
   );
 
   /// 촬영 중인 폰을 눈에 띄지 않게 두려는 화면. 이 화면만 일부러 어둡다.
@@ -255,7 +293,8 @@ class _SourcePageState extends State<SourcePage> {
 
   Widget _booth(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final running = link.running;
+    final running = _running;
+    final shown = widget.preview?.image;
     final cameras = widget.store.cameras;
     final at = cameraId == null
         ? -1
@@ -263,6 +302,7 @@ class _SourcePageState extends State<SourcePage> {
     // 아직 등록하지 않은 폰은 다음 차례의 카메라 색을 받는다.
     final color = MoaColors.camera(at < 0 ? cameras.length : at);
     final preview =
+        shown != null ||
         running && (renderer?.srcObject?.getVideoTracks().isNotEmpty ?? false);
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: MoaShape.edge),
@@ -283,12 +323,15 @@ class _SourcePageState extends State<SourcePage> {
                   ? Stack(
                       fit: StackFit.expand,
                       children: [
-                        RTCVideoView(
-                          renderer!,
-                          mirror: front,
-                          objectFit:
-                              RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-                        ),
+                        if (shown != null)
+                          Image(image: shown, fit: BoxFit.cover)
+                        else
+                          RTCVideoView(
+                            renderer!,
+                            mirror: front,
+                            objectFit: RTCVideoViewObjectFit
+                                .RTCVideoViewObjectFitCover,
+                          ),
                         const Positioned(left: 8, top: 8, child: LiveBadge()),
                       ],
                     )
@@ -318,7 +361,7 @@ class _SourcePageState extends State<SourcePage> {
                 ),
                 const SizedBox(height: 10),
                 if (running)
-                  Viewers(link.viewerCount)
+                  Viewers(widget.preview?.viewers ?? link.viewerCount)
                 else
                   Text('아직 찍지 않아요', style: text.labelMedium),
                 const Spacer(),
@@ -346,17 +389,20 @@ class _SourcePageState extends State<SourcePage> {
   Widget _ai(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final ai = guard.settings;
-    final on = link.running && guard.running && ai.enabled;
-    final headline = !link.running
+    final p = widget.preview;
+    final on = _running && (p != null || guard.running) && ai.enabled;
+    final headline = !_running
         ? '촬영을 시작하면 켜져요'
         : !ai.enabled
         ? '관리자가 꺼 두었어요'
         : '켜짐 · ${ai.activeNames.join('/')}';
     final sight = [
-      guard.seesPerson ? '사람 보임' : '사람 안 보임',
-      if (ai.pet) guard.seesPet ? '반려동물 보임' : '반려동물 안 보임',
+      (p?.seesPerson ?? guard.seesPerson) ? '사람 보임' : '사람 안 보임',
+      if (ai.pet)
+        (p?.seesPet ?? guard.seesPet) ? '반려동물 보임' : '반려동물 안 보임',
     ].join(' · ');
-    final last = guard.lastAlert;
+    final lastKind = p?.lastKind ?? guard.lastAlert?.kind;
+    final lastAt = p?.lastAt ?? guard.lastAlertAt;
     return Padding(
       padding: const EdgeInsets.fromLTRB(MoaShape.edge, 14, MoaShape.edge, 0),
       child: Container(
@@ -384,9 +430,9 @@ class _SourcePageState extends State<SourcePage> {
                     ),
                   ),
                   if (on) Text(sight, style: text.bodySmall),
-                  if (last != null)
+                  if (lastKind != null && lastAt != null)
                     Text(
-                      '마지막 알림 · ${alertLabel(last.kind)} ${clock(guard.lastAlertAt!.millisecondsSinceEpoch)}',
+                      '마지막 알림 · ${alertLabel(lastKind)} ${clock(lastAt.millisecondsSinceEpoch)}',
                       style: text.bodySmall?.copyWith(color: MoaColors.redInk),
                     ),
                   if (guard.error.isNotEmpty)
@@ -417,7 +463,7 @@ class _SourcePageState extends State<SourcePage> {
 
   Widget _page(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final running = link.running;
+    final running = _running;
     final power = CameraStatus.fromJson(link.power);
     final powerLine = [
       if (power.charging != null) power.powerText,

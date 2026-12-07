@@ -8,8 +8,16 @@ const full = {'video': true, 'audio': true, 'control': true};
 
 /// 시안의 견본 데이터와 같은 집.
 class SampleApi extends Api {
-  SampleApi({this.cameras = true, this.role = 'owner', this.fail});
+  SampleApi({
+    this.cameras = true,
+    this.role = 'owner',
+    this.fail,
+    this.ai = false,
+  });
   final bool cameras;
+
+  /// 발표 자료용 AI 안전 감지 장면(2026-12-07 오후의 알림들).
+  final bool ai;
   final String role;
   final Object? fail;
 
@@ -37,6 +45,8 @@ class SampleApi extends Api {
   }) async {
     requests.add('$method $path');
     if (fail != null) throw fail!;
+    if (ai && path == '/cameras' && method == 'GET') return aiCameras();
+    if (ai && path == '/alerts' && method == 'GET') return aiAlerts;
     return switch ('$method $path') {
       'GET /me' => {
         'user': {'id': 'u1', 'email': 'jiwoo@example.com', 'name': '지우'},
@@ -212,3 +222,134 @@ class SampleApi extends Api {
     };
   }
 }
+
+/// 발표 자료용 시각: 2026-12-07 오후.
+int at(int hour, int minute) =>
+    DateTime(2026, 12, 7, hour, minute).millisecondsSinceEpoch;
+
+const aiOn = {
+  'enabled': true,
+  'fall': true,
+  'inactivity': true,
+  'inactivityMin': 30,
+  'night': true,
+  'nightStart': 0,
+  'nightEnd': 5,
+  'pet': true,
+  'sound': true,
+  'describe': true,
+};
+
+List<Map<String, dynamic>> aiCameras() => [
+  {
+    'id': 'c1',
+    'name': '거실',
+    'kind': 'android',
+    'online': true,
+    'lastSeen': now,
+    'viewers': 1,
+    'permissions': full,
+    'status': {
+      'capturing': true,
+      'microphone': true,
+      'battery': 94,
+      'charging': true,
+      'display': 'off',
+    },
+    'pending': null,
+    'ai': aiOn,
+    'alerts': 2,
+  },
+  {
+    'id': 'c2',
+    'name': '안방',
+    'kind': 'web',
+    'online': true,
+    'lastSeen': now,
+    'viewers': 0,
+    'permissions': full,
+    'status': {
+      'capturing': true,
+      'microphone': false,
+      'battery': null,
+      'charging': true,
+      'display': 'visible',
+    },
+    'pending': null,
+    'ai': aiOn,
+    'alerts': 1,
+  },
+  {
+    'id': 'c3',
+    'name': '현관 강아지',
+    'kind': 'android',
+    'online': true,
+    'lastSeen': now,
+    'viewers': 0,
+    'permissions': full,
+    'status': {
+      'capturing': true,
+      'battery': 80,
+      'charging': true,
+      'display': 'off',
+    },
+    'pending': null,
+    'ai': aiOn,
+    'alerts': 0,
+  },
+];
+
+final aiAlerts = [
+  {
+    'id': 24,
+    'cameraId': 'c1',
+    'cameraName': '거실',
+    'kind': 'fall',
+    'level': 'critical',
+    'confidence': 0.88,
+    'detail': '급격한 하강(화면 높이의 26%) 뒤 누운 자세 3.0초 지속',
+    'summary': '바닥에 사람이 누워 있고 움직임이 거의 없음. 즉시 확인 필요',
+    'time': at(16, 59),
+    'ackName': null,
+    'ackAt': null,
+  },
+  {
+    'id': 23,
+    'cameraId': 'c1',
+    'cameraName': '거실',
+    'kind': 'no-motion',
+    'level': 'critical',
+    'confidence': 0.8,
+    'detail': '30분 동안 화면에 움직임이 없음 (활동 미감지)',
+    'summary': null,
+    'time': at(15, 42),
+    'ackName': null,
+    'ackAt': null,
+  },
+  {
+    'id': 22,
+    'cameraId': 'c3',
+    'cameraName': '현관 강아지',
+    'kind': 'pet-barking',
+    'level': 'warning',
+    'confidence': 0.77,
+    'detail': '최근 30초 중 22초 동안 짖음·울음',
+    'summary': null,
+    'time': at(14, 18),
+    'ackName': '엄마',
+    'ackAt': at(14, 21),
+  },
+  {
+    'id': 21,
+    'cameraId': 'c2',
+    'cameraName': '안방',
+    'kind': 'night',
+    'level': 'warning',
+    'confidence': 0.75,
+    'detail': '0시~5시 사이 사람 움직임 74초 (최근 5분)',
+    'summary': null,
+    'time': at(3, 12),
+    'ackName': null,
+    'ackAt': null,
+  },
+];
