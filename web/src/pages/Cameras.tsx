@@ -5,7 +5,9 @@ import { api } from '../api';
 import type { Camera } from '../api';
 import { Viewer } from '../rtc';
 import { connectionText, displayLabel, displayText, isLive, kindText, microphoneText, powerText, stateText } from '../model';
-import { Button, CameraTile, Dot, ErrorText, Field, FitName, KV, LinkField, LiveTag, Tabs, cameraColor, cx, tint } from '../ui';
+import { Button, CameraTile, Dot, ErrorText, Field, FitName, KV, LinkField, LiveTag, SelectField, Switch, Tabs, cameraColor, cx, tint } from '../ui';
+import { defaultAi } from '../ai/rules';
+import type { AiSettings } from '../ai/rules';
 
 type Props = {
   cameras: Camera[];
@@ -51,7 +53,10 @@ export function Cameras({ cameras, manage, selected, adding, onSelect, onAdd, on
                 <button type="button" className={cx('ch', on && 'on')} aria-current={on ? 'true' : undefined} onClick={() => onSelect(camera)}>
                   <CameraTile camera={camera} index={index} size="sm" />
                   <span className="ch-text">
-                    <b>{camera.name}</b>
+                    <b>
+                      {camera.name}
+                      {!!camera.alerts && <span className="ch-alert">AI 알림 {camera.alerts}</span>}
+                    </b>
                     {isLive(camera) ? (
                       <span className="ch-live">
                         <Dot />
@@ -419,9 +424,87 @@ function Watch({
           />
           <p className="note">영상과 소리는 허용된 범위에서 연결돼요.</p>
         </section>
+        <AiPanel camera={camera} manage={manage} setError={setError} />
         {manage && <DeviceManagement camera={camera} setError={setError} />}
       </aside>
     </>
+  );
+}
+
+const hours = Array.from({ length: 24 }, (_, h) => h);
+
+/** 카메라별 AI 안전 감지. 가족은 보기만, 관리자는 바꾼다. 바꾸면 켜져 있는 카메라 기기에 바로 간다. */
+function AiPanel({ camera, manage, setError }: { camera: Camera; manage: boolean; setError: (message: string) => void }) {
+  const [ai, setAi] = useState<AiSettings>({ ...defaultAi, ...camera.ai });
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setAi({ ...defaultAi, ...camera.ai }), [camera.id, JSON.stringify(camera.ai)]);
+  async function save(part: Partial<AiSettings>) {
+    const next = { ...ai, ...part };
+    setAi(next);
+    setSaving(true);
+    try {
+      setAi((await api<{ ai: AiSettings }>(`/cameras/${camera.id}/ai`, 'PATCH', part)).ai);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  const items: [keyof AiSettings, string, string][] = [
+    ['fall', '낙상 감지', '넘어진 뒤 누운 자세가 이어지면 긴급 알림'],
+    ['inactivity', '장시간 움직임 없음', '정한 시간 동안 활동이 없으면 긴급 알림 (밤 제외)'],
+    ['night', '야간 이상 활동', '밤 시간에 오래 움직이면 배회 의심 알림'],
+    ['sound', '위험 소리', '비명·울음·유리 깨짐·지속 짖음 분류'],
+    ['pet', '반려동물 이상행동', '서성임·장시간 무반응·지속 짖음'],
+    ['describe', 'AI 상황 설명', '알림 때 사진 한 장으로 상황을 한 줄 설명 (저장 안 함)'],
+  ];
+  return (
+    <section className="ai-panel">
+      <h2>AI 안전 감지</h2>
+      {manage ? (
+        <>
+          <Switch label="AI 감지 사용" checked={ai.enabled} disabled={saving} onChange={(e) => void save({ enabled: e.target.checked })} />
+          {ai.enabled && (
+            <div className="ai-items">
+              {items.map(([key, label, hint]) => (
+                <div key={key}>
+                  <Switch label={label} checked={!!ai[key]} disabled={saving} onChange={(e) => void save({ [key]: e.target.checked })} />
+                  <p className="note">{hint}</p>
+                </div>
+              ))}
+              {ai.inactivity && (
+                <SelectField label="움직임 없음 기준" value={ai.inactivityMin} disabled={saving} onChange={(e) => void save({ inactivityMin: Number(e.target.value) })}>
+                  {[1, 10, 30, 60, 120, 240, 480].map((m) => (
+                    <option key={m} value={m}>
+                      {m < 60 ? `${m}분` : `${m / 60}시간`}
+                      {m === 1 ? ' (시연용)' : ''}
+                    </option>
+                  ))}
+                </SelectField>
+              )}
+              {ai.night && (
+                <div className="ai-hours">
+                  <SelectField label="야간 시작" value={ai.nightStart} disabled={saving} onChange={(e) => void save({ nightStart: Number(e.target.value) })}>
+                    {hours.map((h) => <option key={h} value={h}>{h}시</option>)}
+                  </SelectField>
+                  <SelectField label="야간 끝" value={ai.nightEnd} disabled={saving} onChange={(e) => void save({ nightEnd: Number(e.target.value) })}>
+                    {hours.map((h) => <option key={h} value={h}>{h}시</option>)}
+                  </SelectField>
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <KV
+          rows={[
+            ['AI 감지', ai.enabled ? '사용 중' : '꺼짐', !ai.enabled],
+            ['감지 항목', [ai.fall && '낙상', ai.inactivity && '무동작', ai.night && '야간', ai.sound && '소리', ai.pet && '반려동물'].filter(Boolean).join(' · ') || '없음'],
+          ]}
+        />
+      )}
+      <p className="note">AI는 카메라 기기 안에서 돌아요. 영상은 서버로 보내지 않아요.</p>
+    </section>
   );
 }
 

@@ -43,6 +43,7 @@ const auditLabels: Record<string, string> = {
   'camera.deleted': '카메라 해제',
   'camera.stopped': '촬영 중지',
   'camera.viewed': '카메라 시청',
+  'camera.ai': 'AI 감지 설정',
   'member.invited': '가족 초대',
   'member.joined': '초대 수락',
   'member.permissions': '접근 권한 변경',

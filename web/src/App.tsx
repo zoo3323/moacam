@@ -3,7 +3,9 @@ import { onAuthStateChanged, signOut } from 'firebase/auth';
 import type { User } from 'firebase/auth';
 import { api, ApiError } from './api';
 import { auth } from './firebase';
-import type { Camera } from './api';
+import type { Alert, Camera } from './api';
+import { AlertFeed, beep } from './ai/feed';
+import { Alerts } from './pages/Alerts';
 import { roleName } from './model';
 import { Busy, Button, ErrorText, Logo, Tabs, Tile } from './ui';
 import { Auth, NameStep, Verify, pendingName } from './pages/Auth';
@@ -21,7 +23,7 @@ export type Me = {
   relayConfigured: boolean;
 };
 
-type TabId = 'cameras' | 'family' | 'history' | 'settings';
+type TabId = 'cameras' | 'alerts' | 'family' | 'history' | 'settings';
 
 export function App() {
   return location.pathname === '/camera' ? <CapturePage /> : <Home />;
@@ -37,7 +39,11 @@ function Home() {
     [tab, setTab] = useState<TabId>('cameras'),
     [error, setError] = useState(''),
     [adding, setAdding] = useState(false),
-    [selected, setSelected] = useState<Camera | null>(null);
+    [selected, setSelected] = useState<Camera | null>(null),
+    [alerts, setAlerts] = useState<Alert[]>([]),
+    [toast, setToast] = useState<Alert | null>(null);
+  const feed = useRef(new AlertFeed()),
+    known = useRef(new Set<number>());
   const invite = useRef(new URLSearchParams(location.hash.slice(1)).get('invite'));
 
   async function refresh(): Promise<void> {
@@ -98,8 +104,42 @@ function Home() {
     };
   }, []);
 
+  // AI 안전 알림: 로그인해 있는 동안 소켓을 열어 두고, 새 알림이면 배너·소리·브라우저 알림을 띄운다.
+  const homeId = me?.home.id;
+  useEffect(() => {
+    if (!homeId) return;
+    let active = true;
+    const merge = (list: Alert[], next: Alert) => [next, ...list.filter((a) => a.id !== next.id)].sort((a, b) => b.time - a.time).slice(0, 50);
+    void api<Alert[]>('/alerts')
+      .then((list) => {
+        if (!active) return;
+        list.forEach((a) => known.current.add(a.id));
+        setAlerts(list);
+      })
+      .catch(() => {});
+    const f = feed.current;
+    f.onAlert = (alert) => {
+      const fresh = !known.current.has(alert.id);
+      setAlerts((list) => merge(list, alert));
+      setToast((current) => (fresh || current?.id === alert.id ? alert : current));
+      if (fresh) {
+        known.current.add(alert.id);
+        beep(alert.level);
+        if ('Notification' in window && Notification.permission === 'granted' && document.visibilityState !== 'visible')
+          new Notification(`모아캠 · ${alert.label}`, { body: `${alert.cameraName}: ${alert.detail}`, tag: `moacam-${alert.id}` });
+        void refresh();
+      }
+    };
+    void f.start();
+    return () => {
+      active = false;
+      f.stop();
+    };
+  }, [homeId]);
+
   async function logout() {
     try {
+      feed.current.stop();
       await signOut(auth);
       setMe(null);
       setSelected(null);
@@ -146,6 +186,7 @@ function Home() {
   const manage = ['owner', 'admin'].includes(me.role);
   const tabs: { id: TabId; label: string }[] = [
     { id: 'cameras', label: '카메라' },
+    { id: 'alerts', label: `AI 알림${alerts.some((a) => !a.ackAt) ? ` ${alerts.filter((a) => !a.ackAt).length}` : ''}` },
     ...(manage
       ? [
           { id: 'family' as const, label: '가족과 권한' },
@@ -193,6 +234,47 @@ function Home() {
           </Button>
         </div>
       )}
+      {toast && !toast.ackAt && (
+        <div className={`ai-toast ai-toast-${toast.level}`} role="alert">
+          <p>
+            <b>
+              {toast.level === 'critical' ? '긴급 · ' : ''}
+              {toast.label} · {toast.cameraName}
+            </b>
+            <span>{toast.summary || toast.detail}</span>
+          </p>
+          <div>
+            <Button
+              small
+              variant="primary"
+              onClick={() => {
+                setTab('alerts');
+                setSelected(null);
+                setAdding(false);
+                setToast(null);
+              }}
+            >
+              알림 보기
+            </Button>
+            {cameras.some((c) => c.id === toast.cameraId) && (
+              <Button
+                small
+                onClick={() => {
+                  setTab('cameras');
+                  setSelected(cameras.find((c) => c.id === toast.cameraId) || null);
+                  setAdding(false);
+                  setToast(null);
+                }}
+              >
+                바로 보기
+              </Button>
+            )}
+            <Button small variant="text" onClick={() => setToast(null)}>
+              닫기
+            </Button>
+          </div>
+        </div>
+      )}
       {error && (
         <div className="shell-error">
           <ErrorText message={error} />
@@ -220,6 +302,16 @@ function Home() {
             }}
             onRefresh={refresh}
             onError={setError}
+          />
+        )}
+        {tab === 'alerts' && (
+          <Alerts
+            alerts={alerts}
+            onAck={(alert) => {
+              setAlerts((list) => list.map((a) => (a.id === alert.id ? alert : a)));
+              if (toast?.id === alert.id) setToast(null);
+              void refresh();
+            }}
           />
         )}
         {tab === 'family' && <Family cameras={cameras} me={me} />}

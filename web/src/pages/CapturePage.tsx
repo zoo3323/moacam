@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { Capture } from '../rtc';
+import { SafetyAI } from '../ai/engine';
+import { defaultAi } from '../ai/rules';
+import type { AiSettings } from '../ai/rules';
 import { Busy, Button, Dot, ErrorText, LiveTag, Logo, SelectField, Switch, Waiting } from '../ui';
 
 /** `/camera`: 이 기기를 카메라로 쓰는 촬영 페이지. */
 export function CapturePage() {
   const capture = useRef(new Capture()),
+    safety = useRef(new SafetyAI()),
+    overlay = useRef<HTMLCanvasElement>(null),
     video = useRef<HTMLVideoElement>(null),
     initialized = useRef(false);
-  const [device, setDevice] = useState<{ name?: string } | null>(null),
+  const [device, setDevice] = useState<{ name?: string; ai?: AiSettings } | null>(null),
     [phase, setPhase] = useState('loading'),
     [error, setError] = useState(''),
     [devices, setDevices] = useState<MediaDeviceInfo[]>([]),
@@ -21,6 +26,10 @@ export function CapturePage() {
     const c = capture.current;
     c.onChange = () => redraw((v) => v + 1);
     c.onError = setError;
+    const s = safety.current;
+    s.onChange = () => redraw((v) => v + 1);
+    s.onHit = (hit, snapshot) => c.alert(hit.kind, hit.confidence, hit.detail, snapshot);
+    c.onAi = (ai) => s.configure({ ...defaultAi, ...ai });
     const visibility = () => void c.report();
     document.addEventListener('visibilitychange', visibility);
     if (!initialized.current) {
@@ -34,7 +43,9 @@ export function CapturePage() {
             setPhase('claimed');
           } else {
             try {
-              setDevice(await api('/device/me'));
+              const me = await api('/device/me');
+              if (me.ai) safety.current.configure({ ...defaultAi, ...me.ai });
+              setDevice(me);
               setPhase('ready');
             } catch (e) {
               await api('/device/claim');
@@ -65,6 +76,7 @@ export function CapturePage() {
               clearInterval(timer);
               await api('/device/activate', 'POST', {});
               const d = await api('/device/me');
+              if (d.ai) safety.current.configure({ ...defaultAi, ...d.ai });
               if (active) {
                 setDevice(d);
                 setPhase('ready');
@@ -124,6 +136,7 @@ export function CapturePage() {
     try {
       await capture.current.start(deviceId, microphone);
       if (video.current) video.current.srcObject = capture.current.stream;
+      if (video.current) void safety.current.start(video.current, overlay.current, capture.current.stream);
       setDevices((await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'));
     } catch (e) {
       setError((e as Error).message);
@@ -133,7 +146,10 @@ export function CapturePage() {
     }
   }
 
-  const c = capture.current;
+  const c = capture.current, s = safety.current, live = s.live, ai = s.ai;
+  useEffect(() => {
+    if (!c.running && live.phase !== 'off') void s.stop();
+  }, [c.running, live.phase, s]);
 
   return (
     <div className="capture-shell">
@@ -183,6 +199,13 @@ export function CapturePage() {
             <section className="booth">
               <div className="booth-screen">
                 <video ref={video} autoPlay muted playsInline aria-label="카메라 미리보기" />
+                <canvas ref={overlay} className="ai-overlay" aria-hidden="true" />
+                {live.phase === 'running' && (
+                  <div className="ai-badge" aria-live="polite">
+                    <b>AI 감지 중</b>
+                    <span>{live.person ? `사람 ${live.posture || '감지'}` : '사람 없음'}{live.pets ? ` · 반려동물 ${live.pets}` : ''}{live.sound ? ` · ${live.sound}` : ''}</span>
+                  </div>
+                )}
                 {c.running && <LiveTag />}
                 {!c.stream && (
                   <div className="booth-empty">
@@ -236,6 +259,26 @@ export function CapturePage() {
                   {busy ? '카메라 준비 중…' : '카메라 시작'}
                 </Button>
               )}
+
+              <h2>AI 안전 감지</h2>
+              <div className={`ai-state ai-${live.phase}`}>
+                <b>{live.phase === 'running' ? '작동 중' : live.phase === 'loading' ? '준비 중' : live.phase === 'error' ? '오류' : ai.enabled ? '카메라를 시작하면 켜져요' : '꺼짐 (관리자 설정)'}</b>
+                <span>
+                  {[ai.fall && '낙상', ai.inactivity && `무동작 ${ai.inactivityMin}분`, ai.night && `야간 ${ai.nightStart}~${ai.nightEnd}시`, ai.pet && '반려동물', ai.sound && '위험 소리']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </div>
+              {live.message && <p className="note">{live.message}</p>}
+              {live.lastHit && (
+                <p className="ai-last">
+                  마지막 감지: <b>{live.lastHit.kind === 'test' ? '감지 시험' : live.lastHit.detail}</b>
+                </p>
+              )}
+              <Button wide disabled={live.phase !== 'running'} onClick={() => s.test()}>
+                감지 시험 알림 보내기
+              </Button>
+              <p className="note">영상과 소리는 이 기기 안에서만 분석해요. 알림이 생길 때만 사진 한 장을 AI 상황 설명에 쓰고 저장하지 않아요.{ai.sound ? ' 소리 감지를 위해 마이크 권한을 요청할 수 있어요.' : ''}</p>
 
               <h2>오래 켜두려면</h2>
               <ul className="plain">

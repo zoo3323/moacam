@@ -17,6 +17,10 @@ export class Capture {
   socket:WebSocket|null=null; stream:MediaStream|null=null; peers=new Map<string,RTCPeerConnection>(); candidates=new Map<string,RTCIceCandidateInit[]>();
   running=false; ticks=0; timer:ReturnType<typeof setInterval>|null=null; retry:ReturnType<typeof setTimeout>|null=null; wake:WakeLockSentinel|null=null;
   config:RTCConfiguration={}; onChange:()=>void=()=>{}; onError:(message:string)=>void=()=>{};
+  /** 서버가 이 카메라의 AI 감지 설정을 알려 줄 때(연결 직후·관리자가 바꿀 때). */
+  onAi:(ai:any)=>void=()=>{};
+  /** 기기 안 AI가 감지한 일을 서버로 보낸다. 사진은 생성형 AI 상황 설명에만 쓰이고 저장되지 않는다. */
+  alert(kind:string,confidence:number,detail:string,snapshot:string|null){this.send({type:'alert',alert:{kind,confidence,detail,...(snapshot&&snapshot.length<400000?{snapshot}:{})}});}
   async start(deviceId:string,microphone:boolean){
     if (!window.isSecureContext) throw new Error('카메라 연결에는 HTTPS 주소가 필요해요.');
     this.stream=await navigator.mediaDevices.getUserMedia({video:{...(deviceId?{deviceId:{exact:deviceId}}:{}),width:{ideal:1280},height:{ideal:720},frameRate:{ideal:15,max:24}},audio:microphone});
@@ -51,6 +55,7 @@ export class Capture {
       if(message.description){await peer.setRemoteDescription(message.description);for(const c of this.candidates.get(message.viewerId)||[])await peer.addIceCandidate(c);this.candidates.set(message.viewerId,[]);}
       if(message.candidate){if(peer.remoteDescription)await peer.addIceCandidate(message.candidate);else this.candidates.get(message.viewerId)?.push(message.candidate);}
     }else if(message.type==='unwatch'){this.endPeer(message.viewerId);}
+    else if((message.type==='ready'||message.type==='ai-config')&&message.ai){this.onAi(message.ai);}
     else if(message.type==='stop-capture'){await this.stop();}
     else if(message.type==='revoked'){await this.stop();this.onError(message.reason);}
     else if(message.type==='error'){this.onError(message.message);}
