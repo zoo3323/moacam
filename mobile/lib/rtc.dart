@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'ai/detector.dart';
 import 'api.dart';
 
 class RtcLink {
@@ -31,6 +32,10 @@ class RtcLink {
   void Function()? onChange;
   void Function(MediaStream?)? onStream;
 
+  /// 이 카메라의 AI 감지 설정. 서버가 연결할 때(`ready`)와 관리자가 바꿀 때(`ai-config`) 보내 준다.
+  AiSettings ai = const AiSettings();
+  void Function(AiSettings)? onAi;
+
   /// 시청 중 받은 영상 트랙의 id. 화면에 붙일 때 스트림이 아니라 이 트랙을 직접 지정한다.
   String? videoTrackId;
   void Function(String)? onState;
@@ -50,6 +55,10 @@ class RtcLink {
     final device = await api.call('/device/me', device: credential);
     if (device['kind'] != 'android') {
       throw Exception('PC용 연결 링크예요. 공기계용 연결 링크를 만들어 사용해 주세요.');
+    }
+    if (device['ai'] is Map) {
+      ai = AiSettings.fromJson(Map<String, dynamic>.from(device['ai']));
+      onAi?.call(ai);
     }
     cameraMode = true;
     deviceCredential = credential;
@@ -260,6 +269,14 @@ class RtcLink {
 
   Future<void> message(Map<String, dynamic> msg) async {
     final type = msg['type'];
+    if ((type == 'ready' || type == 'ai-config') && cameraMode) {
+      if (msg['ai'] is Map) {
+        ai = AiSettings.fromJson(Map<String, dynamic>.from(msg['ai']));
+        onAi?.call(ai);
+        onChange?.call();
+      }
+      return;
+    }
     if (type == 'watch' && cameraMode) {
       final id = msg['viewerId'] as String;
       final peer = await peerFor(id);

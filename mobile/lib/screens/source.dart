@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../ai/guard.dart';
 import '../api.dart';
 import '../models.dart';
 import '../rtc.dart';
@@ -23,6 +24,13 @@ class SourcePage extends StatefulWidget {
 
 class _SourcePageState extends State<SourcePage> {
   late final link = RtcLink(widget.api);
+  late final guard = SafetyGuard(
+    track: () {
+      final tracks = link.stream?.getVideoTracks();
+      return tracks == null || tracks.isEmpty ? null : tracks.first;
+    },
+    send: link.send,
+  );
 
   /// 촬영을 시작할 때 처음 만든다.
   RTCVideoRenderer? renderer;
@@ -45,7 +53,12 @@ class _SourcePageState extends State<SourcePage> {
       renderer?.srcObject = stream;
       if (mounted) setState(() {});
     };
+    guard.onChange = () {
+      if (mounted) setState(() {});
+    };
+    link.onAi = (ai) => guard.settings = ai;
     link.onChange = () {
+      if (!link.running && guard.running) unawaited(guard.stop());
       if (!link.running && keepScreen) {
         keepScreen = false;
         unawaited(WakelockPlus.disable());
@@ -101,6 +114,8 @@ class _SourcePageState extends State<SourcePage> {
     link.onStream = null;
     link.onChange = null;
     link.onState = null;
+    guard.onChange = null;
+    unawaited(guard.dispose());
     unawaited(link.stop());
     WakelockPlus.disable();
     renderer?.dispose();
@@ -174,6 +189,8 @@ class _SourcePageState extends State<SourcePage> {
         renderer = created;
       }
       await link.startCamera(credential, microphone: microphone, front: front);
+      guard.settings = link.ai;
+      await guard.start();
     } catch (e) {
       if (mounted) notice(context, e);
     } finally {
@@ -182,6 +199,7 @@ class _SourcePageState extends State<SourcePage> {
   }
 
   Future<void> stop() async {
+    await guard.stop();
     await link.stop();
     await WakelockPlus.disable();
     if (!mounted) return;
@@ -324,6 +342,79 @@ class _SourcePageState extends State<SourcePage> {
     );
   }
 
+  /// AI 안전 감지 상태. 감지는 이 폰 안에서만 돌고 영상은 밖으로 보내지 않는다.
+  Widget _ai(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final ai = guard.settings;
+    final on = link.running && guard.running && ai.enabled;
+    final headline = !link.running
+        ? '촬영을 시작하면 켜져요'
+        : !ai.enabled
+        ? '관리자가 꺼 두었어요'
+        : '켜짐 · ${ai.activeNames.join('/')}';
+    final sight = [
+      guard.seesPerson ? '사람 보임' : '사람 안 보임',
+      if (ai.pet) guard.seesPet ? '반려동물 보임' : '반려동물 안 보임',
+    ].join(' · ');
+    final last = guard.lastAlert;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(MoaShape.edge, 14, MoaShape.edge, 0),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(
+              color: on ? MoaColors.red : MoaColors.lineStrong,
+              width: 4,
+            ),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('AI 안전 감지', style: display(20, height: 1.1)),
+                  const SizedBox(height: 4),
+                  Text(
+                    headline,
+                    style: text.labelMedium?.copyWith(
+                      color: on ? MoaColors.ink : MoaColors.sub,
+                    ),
+                  ),
+                  if (on) Text(sight, style: text.bodySmall),
+                  if (last != null)
+                    Text(
+                      '마지막 알림 · ${alertLabel(last.kind)} ${clock(guard.lastAlertAt!.millisecondsSinceEpoch)}',
+                      style: text.bodySmall?.copyWith(color: MoaColors.redInk),
+                    ),
+                  if (guard.error.isNotEmpty)
+                    Text(guard.error, style: text.bodySmall),
+                  Text(
+                    '영상은 이 폰 밖으로 나가지 않아요. 알림이 생길 때만 사진 한 장으로 상황을 설명해요.',
+                    style: text.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 40)),
+              onPressed: on
+                  ? () async {
+                      await guard.test();
+                      if (context.mounted) notice(context, '감지 시험 알림을 보냈어요.');
+                    }
+                  : null,
+              child: const Text('감지 시험'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _page(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final running = link.running;
@@ -341,6 +432,7 @@ class _SourcePageState extends State<SourcePage> {
           padding: const EdgeInsets.only(top: 4, bottom: 28),
           children: [
             _booth(context),
+            _ai(context),
             if (state.isNotEmpty && state != '촬영 중')
               Padding(
                 padding: pad.copyWith(top: 10),

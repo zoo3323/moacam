@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../notify.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'alerts.dart';
 import 'family.dart';
 import 'records.dart';
 import 'settings.dart';
@@ -33,6 +35,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    store.onNewAlert = AlertNotifier.instance.show;
     if (widget.store == null) store.start();
   }
 
@@ -57,6 +60,11 @@ class _HomeShellState extends State<HomeShell> {
           label: '카메라',
           icon: Icons.videocam_outlined,
           page: CamerasTab(api: widget.api, store: store, onLeave: leave),
+        ),
+        (
+          label: 'AI 알림',
+          icon: Icons.health_and_safety_outlined,
+          page: AlertsTab(store: store),
         ),
         if (manages)
           (
@@ -83,12 +91,29 @@ class _HomeShellState extends State<HomeShell> {
       ];
       if (tab >= tabs.length) tab = 0;
       final wide = MediaQuery.sizeOf(context).width >= 700;
+      final alertTab = tabs.indexWhere((t) => t.label == 'AI 알림');
       final bar = _Tabs(
+        badges: {if (store.unacknowledged > 0) alertTab: store.unacknowledged},
         labels: [for (final t in tabs) t.label],
         icons: [for (final t in tabs) t.icon],
         index: tab,
         vertical: wide,
         onChanged: (i) => setState(() => tab = i),
+      );
+      final banner = store.banner;
+      final page = Column(
+        children: [
+          if (banner != null)
+            AlertBanner(
+              alert: banner,
+              onOpen: () {
+                store.dismissBanner();
+                setState(() => tab = alertTab);
+              },
+              onClose: store.dismissBanner,
+            ),
+          Expanded(child: tabs[tab].page),
+        ],
       );
       return Scaffold(
         body: SafeArea(
@@ -97,10 +122,10 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     bar,
                     const VerticalDivider(width: 1, color: MoaColors.line),
-                    Expanded(child: tabs[tab].page),
+                    Expanded(child: page),
                   ],
                 )
-              : tabs[tab].page,
+              : page,
         ),
         bottomNavigationBar: wide ? null : bar,
       );
@@ -111,12 +136,16 @@ class _HomeShellState extends State<HomeShell> {
 /// 아래 탭 막대(넓은 화면에서는 옆에 세로로). 고른 탭은 검정 글자와 노란 줄.
 class _Tabs extends StatelessWidget {
   const _Tabs({
+    this.badges = const {},
     required this.labels,
     required this.icons,
     required this.index,
     required this.onChanged,
     required this.vertical,
   });
+
+  /// 탭 번호 → 빨간 숫자(아직 확인하지 않은 알림).
+  final Map<int, int> badges;
   final List<String> labels;
   final List<IconData> icons;
   final int index;
@@ -129,7 +158,9 @@ class _Tabs extends StatelessWidget {
       return Semantics(
         button: true,
         selected: on,
-        label: labels[i],
+        label: badges[i] == null
+            ? labels[i]
+            : '${labels[i]}, 확인 안 한 알림 ${badges[i]}건',
         excludeSemantics: true,
         child: InkWell(
           onTap: () => onChanged(i),
@@ -151,10 +182,15 @@ class _Tabs extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      icons[i],
-                      size: 24,
-                      color: on ? MoaColors.ink : MoaColors.sub,
+                    Badge(
+                      isLabelVisible: badges[i] != null,
+                      backgroundColor: MoaColors.red,
+                      label: Text('${badges[i] ?? ''}'),
+                      child: Icon(
+                        icons[i],
+                        size: 24,
+                        color: on ? MoaColors.ink : MoaColors.sub,
+                      ),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -340,12 +376,15 @@ class CamerasTab extends StatelessWidget {
 
   /// 색 판 아래 한 줄: 기기 종류와 아는 만큼의 전원 상태.
   String _summary(Camera c) => [
+    if (c.alerts > 0) 'AI 알림 ${c.alerts}건',
     c.kindText,
     if (c.status.charging != null) c.status.powerText,
     if (c.status.battery != null) '${c.status.battery}%',
   ].join(' · ');
 
-  String _idle(Camera c) => c.online
+  String _idle(Camera c) =>
+      (c.alerts > 0 ? 'AI 알림 ${c.alerts}건 · ' : '') + _idleState(c);
+  String _idleState(Camera c) => c.online
       ? '연결됨 · 촬영 중지'
       : c.lastSeen > 0
       ? '연결 안 됨 · ${c.connectionText()}'

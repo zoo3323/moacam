@@ -10,6 +10,7 @@ import '../rtc.dart';
 import '../store.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
+import 'alerts.dart';
 
 /// 카메라 한 대: 실시간 보기와 기기 상태·접근 범위·기기 관리.
 class WatchPage extends StatefulWidget {
@@ -451,6 +452,12 @@ class _WatchPageState extends State<WatchPage> {
                     onTap: () => relink(c),
                   ),
                 ],
+              ),
+              const RowLine(),
+              AiSettingsPanel(
+                key: ValueKey('ai-${c.id}'),
+                store: widget.store,
+                camera: c,
               ),
               const RowLine(),
               Align(

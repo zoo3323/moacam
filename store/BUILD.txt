@@ -1,6 +1,8 @@
-버전 0.3.0 (5)
-커밋 2bb1fdb
-빌드 2026-10-23 02:29
-서명 SHA-256 6C:D0:6A:BE:79:B5:31:56:98:79:FD:3B:6C:F6:D4:FB:14:AF:58:F6:CC:D3:FE:42:9F:45:F7:3E:5B:BB:D5:FE
-빌드 옵션 --dart-define=MOACAM_GOOGLE_CLIENT_ID=(웹 OAuth 클라이언트)
-af567e25ec7d18567d73501bdf2461f33dc43f1ffea178c6226e3212b4d653bd  moacam-0.3.0-5.aab
+버전 0.4.0 (6)
+커밋 (이 BUILD.txt 를 담은 커밋, mobile: AI 안전 감지)
+빌드 2026-12-07 16:55
+서명 SHA-256 6C:D0:6A:BE:79:B5:31:56:98:79:FD:3B:6C:F6:D4:FB:14:AF:58:F6:CC:D3:FE:42:9F:45:F7:3E:5B:BB:D5:FE (업로드 키 moacam-upload)
+빌드 옵션 없음(MOACAM_GOOGLE_CLIENT_ID 는 2c8beca 부터 앱 기본값), compileSdk 37
+98d6aaf70ab9acf7b14276fa77031284f557ab9c405c2c27f81cc78092c3a7f9  moacam-0.4.0-6.aab
+48f4ed8cff8acf48f467d19e30269a08ab8420bee83c8a953cd4cbb4344d8c40  moacam-0.4.0-6-arm64.apk (개발용 키 서명, 폰 직접 설치용)
+파일 위치: mobile/build/release-out/ (git 에 넣지 않음)

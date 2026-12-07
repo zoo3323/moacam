@@ -1,6 +1,10 @@
 /// 서버가 돌려주는 값을 화면이 쓰기 좋게 옮긴 것. 화면 문구도 여기서 만든다.
 library;
 
+import 'ai/detector.dart';
+
+export 'ai/detector.dart' show AiSettings;
+
 const roleNames = {'owner': '집 소유자', 'admin': '관리자', 'family': '가족'};
 
 class Permissions {
@@ -80,6 +84,8 @@ class Camera {
     this.permissions = const Permissions(),
     this.status = const CameraStatus(),
     this.pending,
+    this.ai = const AiSettings(),
+    this.alerts = 0,
   });
   factory Camera.fromJson(Map<String, dynamic> json) {
     final pending = json['pending'];
@@ -95,6 +101,10 @@ class Camera {
       pending: pending is Map
           ? PendingPairing(pending['id'], pending['agent'] ?? '')
           : null,
+      ai: AiSettings.fromJson(
+        json['ai'] is Map ? Map<String, dynamic>.from(json['ai']) : null,
+      ),
+      alerts: (json['alerts'] as num?)?.toInt() ?? 0,
     );
   }
   final String id, name, kind;
@@ -106,6 +116,12 @@ class Camera {
   final Permissions permissions;
   final CameraStatus status;
   final PendingPairing? pending;
+
+  /// AI 안전 감지 설정.
+  final AiSettings ai;
+
+  /// 최근 24시간 동안 아직 아무도 확인하지 않은 AI 알림 수.
+  final int alerts;
 
   bool get isPhone => kind == 'android';
   String get kindText => isPhone ? 'Android 폰' : 'PC · 노트북';
@@ -234,6 +250,7 @@ class AuditEvent {
         'member.joined': '초대 수락',
         'member.permissions': '접근 권한 변경',
         'member.removed': '가족 접근 해제',
+        'camera.ai': 'AI 감지 설정',
       }[event] ??
       '변경';
 }
@@ -263,3 +280,63 @@ String clock(int time, [DateTime? now]) {
 /// 이름의 첫 글자(이모지처럼 두 단위로 된 글자도 온전하게).
 String initial(String name) =>
     name.isEmpty ? '?' : String.fromCharCodes(name.runes.take(1));
+
+/// AI 알림 종류의 이름. 서버(AI.md)와 같은 말을 쓴다.
+const alertLabels = {
+  'fall': '낙상 의심',
+  'no-motion': '장시간 움직임 없음',
+  'distress-sound': '비명·도움 요청 소리',
+  'impact-sound': '충격·파손 소리',
+  'night': '야간 이상 활동',
+  'pet-restless': '반려동물 불안 행동',
+  'pet-barking': '반려동물 지속 짖음·울음',
+  'pet-inactive': '반려동물 장시간 무반응',
+  'test': '감지 시험',
+};
+String alertLabel(String kind) => alertLabels[kind] ?? 'AI 알림';
+
+/// 기기 AI가 감지해 서버가 가족에게 보낸 알림 한 건.
+class SafetyAlert {
+  const SafetyAlert({
+    required this.id,
+    required this.cameraId,
+    required this.cameraName,
+    required this.kind,
+    required this.level,
+    required this.confidence,
+    required this.detail,
+    required this.time,
+    this.summary,
+    this.ackName,
+    this.ackAt,
+  });
+  factory SafetyAlert.fromJson(Map<String, dynamic> json) => SafetyAlert(
+    id: (json['id'] as num).toInt(),
+    cameraId: json['cameraId'] ?? '',
+    cameraName: json['cameraName'] ?? '',
+    kind: json['kind'] ?? '',
+    level: json['level'] ?? 'warning',
+    confidence: (json['confidence'] as num?)?.toDouble() ?? 0,
+    detail: json['detail'] ?? '',
+    time: (json['time'] as num?)?.toInt() ?? 0,
+    summary: json['summary'] as String?,
+    ackName: json['ackName'] as String?,
+    ackAt: (json['ackAt'] as num?)?.toInt(),
+  );
+  final int id, time;
+  final String cameraId, cameraName, kind, level, detail;
+  final double confidence;
+
+  /// 생성형 AI가 사진 한 장을 보고 붙인 한 줄 설명. 없을 수 있다.
+  final String? summary;
+  final String? ackName;
+  final int? ackAt;
+
+  String get label => alertLabel(kind);
+  bool get critical => level == 'critical';
+  bool get acknowledged => ackAt != null;
+
+  /// 알림 아래 줄에 보일 설명: 생성형 설명이 있으면 그것, 없으면 기기 AI가 적은 근거.
+  String get explanation => (summary?.isNotEmpty ?? false) ? summary! : detail;
+  String get confidenceText => '확신도 ${(confidence * 100).round()}%';
+}

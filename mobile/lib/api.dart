@@ -40,8 +40,7 @@ class Api {
   /// 이 값으로 받은 구글 ID 토큰을 Firebase가 확인한다.
   static const googleClientId = String.fromEnvironment(
     'MOACAM_GOOGLE_CLIENT_ID',
-    defaultValue:
-        '104061644020-ob2u1qhuu8s3eghv6ou8hjr0qtdps5jh.apps.googleusercontent.com',
+    defaultValue: '104061644020-ob2u1qhuu8s3eghv6ou8hjr0qtdps5jh.apps.googleusercontent.com',
   );
 
   // 로그인은 Firebase가 맡는다. 시험에서는 아래 메서드들을 바꿔 끼워 Firebase 없이 돈다.
