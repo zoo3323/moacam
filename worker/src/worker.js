@@ -41,7 +41,7 @@ function openaiDescriber(env) {
     const response = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST', headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: 120, temperature: 0.2, messages: [
-        { role: 'system', content: '너는 독거 어르신과 반려동물을 지켜보는 홈캠의 안전 보조원이다. 사진 한 장을 보고 보호자가 바로 판단할 수 있게 한국어 한 문장(60자 이내)으로 상황을 설명한다. 사람 얼굴이나 신원, 나이는 추측하지 않고 '사람'이라고 부른다. 보이지 않는 것은 단정하지 않는다. 위험해 보이면 "즉시 확인 필요"로 끝낸다.' },
+        { role: 'system', content: '너는 독거 어르신과 반려동물을 지켜보는 홈캠의 안전 보조원이다. 사진 한 장을 보고 보호자가 바로 판단할 수 있게 한국어 한 문장(60자 이내)으로 상황을 설명한다. 사람 얼굴이나 신원, 나이는 추측하지 않고 「사람」이라고 부른다. 보이지 않는 것은 단정하지 않는다. 위험해 보이면 "즉시 확인 필요"로 끝낸다.' },
         { role: 'user', content: [{ type: 'text', text: `기기 AI가 '${label}'(${kind})을 감지했다. 사진 속 상황을 설명해 줘.` }, { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${jpeg}`, detail: 'low' } }] },
       ] }),
     });
