@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/hero.jpg" alt="유휴 스마트기기 활용 온디바이스 AI 기반 1인 가구 위험상황 조기감지 및 보호자 알림 서비스" width="100%"></p>
 
 <p align="center">
-  <a href="https://moacam.knj990327.workers.dev"><b>서비스 열기</b></a> ·
+  서비스 운영 중지 (2026-12-22) ·
   <a href="docs/demo-real.mp4">시연 영상 (MP4)</a> ·
   <a href="AI.md">AI 감지 규칙</a> ·
   <a href="docs/DEVELOPMENT.md">개발 메모</a>
